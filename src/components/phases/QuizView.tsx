@@ -43,8 +43,68 @@ export const QuizView: React.FC<QuizViewProps> = ({
       : Date.now()
   );
   const startRecordedRef = useRef<boolean>(Boolean(currentPlayer.quiz_started_at));
+  const autoSubmitRef = useRef<boolean>(false);
 
   const isFinished = Boolean(currentPlayer.quiz_finished_at);
+
+  const submitFinalQuiz = async (finalAnswers: Record<number, number>) => {
+    setSubmitting(true);
+    setSubmitError(null);
+
+    const finishedAt = new Date();
+    const startMs = currentPlayer.quiz_started_at
+      ? new Date(currentPlayer.quiz_started_at).getTime()
+      : startMsRef.current;
+    const totalTimeMs = Math.max(100, finishedAt.getTime() - startMs);
+
+    const finalScore = QUIZ_QUESTIONS.reduce((acc, q) => {
+      return acc + (finalAnswers[q.id] === q.correctIndex ? 1 : 0);
+    }, 0);
+    const earnedPoints = finalScore * 10;
+
+    const { data, error } = await supabase
+      .from('players')
+      .update({
+        quiz_started_at:
+          currentPlayer.quiz_started_at ?? new Date(startMs).toISOString(),
+        quiz_finished_at: finishedAt.toISOString(),
+        quiz_time_ms: totalTimeMs,
+        quiz_score: finalScore,
+        points: earnedPoints,
+      })
+      .eq('id', currentPlayer.id)
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      setSubmitError(
+        'Error al guardar tus respuestas. Tocá de nuevo para reintentar.'
+      );
+      setSelectedOption(null);
+      setSubmitting(false);
+      return false;
+    }
+
+    clearQuizProgress(currentPlayer.id);
+    setSubmitting(false);
+    return true;
+  };
+
+  // Si recargó habiendo completado las 11 preguntas en localStorage pero sin quiz_finished_at en Supabase, reenviar
+  useEffect(() => {
+    if (isFinished || autoSubmitRef.current) return;
+    const allAnswered = QUIZ_QUESTIONS.every(
+      (q) => typeof answers[q.id] === 'number'
+    );
+    if (allAnswered) {
+      autoSubmitRef.current = true;
+      submitFinalQuiz(answers).then((ok) => {
+        if (!ok) {
+          autoSubmitRef.current = false;
+        }
+      });
+    }
+  }, [isFinished, currentPlayer.id]);
 
   // Registrar quiz_started_at apenas el jugador arranca la pregunta 1
   useEffect(() => {
@@ -128,42 +188,12 @@ export const QuizView: React.FC<QuizViewProps> = ({
       return;
     }
 
-    // Última pregunta: calcular puntaje y tiempo exacto en ms
-    setSubmitting(true);
-    const finishedAt = new Date();
-    const startMs = currentPlayer.quiz_started_at
-      ? new Date(currentPlayer.quiz_started_at).getTime()
-      : startMsRef.current;
-    const totalTimeMs = Math.max(100, finishedAt.getTime() - startMs);
-
-    const score = QUIZ_QUESTIONS.reduce((acc, q) => {
-      return acc + (updatedAnswers[q.id] === q.correctIndex ? 1 : 0);
-    }, 0);
-    const earnedPoints = score * 10;
-
-    const { data, error } = await supabase
-      .from('players')
-      .update({
-        quiz_started_at:
-          currentPlayer.quiz_started_at ?? new Date(startMs).toISOString(),
-        quiz_finished_at: finishedAt.toISOString(),
-        quiz_time_ms: totalTimeMs,
-        quiz_score: score,
-        points: (currentPlayer.points || 0) + earnedPoints,
-      })
-      .eq('id', currentPlayer.id)
-      .select('*')
-      .single();
-
-    if (error || !data) {
-      setSubmitError('Error al guardar tus respuestas. Tocá de nuevo para reintentar.');
-      setSelectedOption(null);
-      setSubmitting(false);
-      return;
-    }
-
-    clearQuizProgress(currentPlayer.id);
-    setSubmitting(false);
+    // Última pregunta: guardar progreso por si falla la red y enviar resultado a Supabase
+    saveQuizProgress(currentPlayer.id, {
+      currentIndex,
+      answers: updatedAnswers,
+    });
+    await submitFinalQuiz(updatedAnswers);
   };
 
   if (isFinished) {
