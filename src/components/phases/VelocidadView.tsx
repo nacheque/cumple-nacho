@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Crown,
@@ -33,6 +33,9 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
 }) => {
   const [countdownNum, setCountdownNum] = useState<number | null>(null);
   const [liveMs, setLiveMs] = useState<number>(0);
+  const clockOffsetRef = useRef<{ startedAt: string; offsetMs: number } | null>(
+    null
+  );
 
   const playerMap = useMemo(
     () => new Map(players.map((p) => [p.id, p])),
@@ -65,20 +68,41 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
     if (gameState.timer_status === 'IDLE') {
       setCountdownNum(null);
       setLiveMs(0);
+      clockOffsetRef.current = null;
       return;
     }
 
     if (gameState.timer_status === 'STOPPED') {
       setCountdownNum(null);
       setLiveMs(gameState.timer_final_ms ?? 0);
+      clockOffsetRef.current = null;
       return;
     }
 
     if (gameState.timer_status === 'RUNNING' && gameState.timer_started_at) {
       const startMs = new Date(gameState.timer_started_at).getTime();
 
+      if (
+        !clockOffsetRef.current ||
+        clockOffsetRef.current.startedAt !== gameState.timer_started_at
+      ) {
+        const remainingAtArrivalMs = startMs - Date.now();
+        const offsetMs =
+          remainingAtArrivalMs > -4000 &&
+          remainingAtArrivalMs < 8000 &&
+          Math.abs(remainingAtArrivalMs - 3000) > 250
+            ? remainingAtArrivalMs - 3000
+            : 0;
+        clockOffsetRef.current = {
+          startedAt: gameState.timer_started_at,
+          offsetMs,
+        };
+      }
+
+      const offsetMs = clockOffsetRef.current.offsetMs;
+
       const tick = () => {
-        const diffMs = Date.now() - startMs;
+        const diffMs = Date.now() - startMs + offsetMs;
         if (diffMs < 0) {
           setCountdownNum(Math.ceil(Math.abs(diffMs) / 1000));
           setLiveMs(0);
@@ -249,7 +273,7 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
             <span>
               {countdownNum !== null
                 ? 'Preparados...'
-                : '⏹ ¡RUIDO DE MATE! (Frenar)'}
+                : '¡RUIDO DE MATE! (Frenar)'}
             </span>
           </button>
         )}

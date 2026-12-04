@@ -843,7 +843,7 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                             <span>
                               {adminCountdownNum !== null
                                 ? 'Preparados...'
-                                : '⏹ ¡RUIDO DE MATE! (Frenar)'}
+                                : '¡RUIDO DE MATE! (Frenar)'}
                             </span>
                           </button>
                         )}
