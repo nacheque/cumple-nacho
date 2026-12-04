@@ -262,10 +262,10 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
         {topThreeLeague.length > 0 && (
           <div className="rounded-3xl border-2 border-cuero bg-white p-5 text-center shadow-card">
             <h3 className="font-display text-lg font-bold text-tinta">
-              Podio Top 3 de la Liga
+              Podio Final del Torneo
             </h3>
             <p className="mt-0.5 text-xs text-calabaza">
-              Mejores puntajes acumulados durante todo el torneo
+              Resultado definitivo con los puntos de la Gran Final incluidos
             </p>
 
             <div className="mt-4 grid grid-cols-3 items-end gap-2">

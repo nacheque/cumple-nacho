@@ -51,6 +51,15 @@ export const FinalView: React.FC<FinalViewProps> = ({
       .filter((p): p is Player => Boolean(p));
   }, [finalMatch, playerMap]);
 
+  const isFinalist = useMemo(() => {
+    if (!finalMatch) return false;
+    return (
+      currentPlayer.id === finalMatch.player1_id ||
+      currentPlayer.id === finalMatch.player2_id ||
+      getMatchParticipantIds(finalMatch).includes(currentPlayer.id)
+    );
+  }, [finalMatch, currentPlayer.id]);
+
   const matchVotes = useMemo(
     () => (finalMatch ? votes.filter((v) => v.match_id === finalMatch.id) : []),
     [votes, finalMatch]
@@ -106,7 +115,7 @@ export const FinalView: React.FC<FinalViewProps> = ({
   };
 
   const handleVoteFinalist = async (candidateId: string) => {
-    if (!finalMatch || votingFor) return;
+    if (!finalMatch || votingFor || isFinalist) return;
     setVotingFor(candidateId);
     setVoteError(null);
 
@@ -268,9 +277,9 @@ export const FinalView: React.FC<FinalViewProps> = ({
                   </div>
 
                   <div className="mt-4">
-                    {isSelf ? (
+                    {isFinalist ? (
                       <div className="rounded-xl border border-cuero bg-pergamino/70 px-3 py-2 text-xs font-bold text-calabaza">
-                        ¡Suerte con el mate invertido!
+                        Estás disputando la Gran Final — vota el público
                       </div>
                     ) : myVote ? (
                       <div

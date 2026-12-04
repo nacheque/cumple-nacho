@@ -618,6 +618,45 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
       const finalMatch = matches.find(
         (m) => m.round === 'ROUND_FINAL' && !m.is_poll
       );
+      const prevChampionId =
+        gameState.champion_id || finalMatch?.winner_id || null;
+      const finalistIds = finalMatch ? getMatchParticipantIds(finalMatch) : [];
+
+      if (prevChampionId !== playerId) {
+        const deltaById = new Map<string, number>();
+        const addDelta = (id: string, delta: number) => {
+          deltaById.set(id, (deltaById.get(id) ?? 0) + delta);
+        };
+
+        // Revertir puntaje previo de la Final si ya había un campeón coronado
+        if (prevChampionId) {
+          addDelta(prevChampionId, -500);
+          finalistIds.forEach((fid) => {
+            if (fid !== prevChampionId) addDelta(fid, -250);
+          });
+        }
+
+        // Asignar +500 pts al campeón y +250 pts al subcampeón
+        addDelta(playerId, 500);
+        finalistIds.forEach((fid) => {
+          if (fid !== playerId) addDelta(fid, 250);
+        });
+
+        await Promise.all(
+          Array.from(deltaById.entries()).map(async ([id, delta]) => {
+            if (delta === 0) return;
+            const p = playerMap.get(id);
+            if (!p) return;
+            const nextPoints = Math.max(0, (p.points ?? 0) + delta);
+            const { error } = await supabase
+              .from('players')
+              .update({ points: nextPoints })
+              .eq('id', id);
+            if (error) throw error;
+          })
+        );
+      }
+
       if (finalMatch) {
         await supabase
           .from('matches')
