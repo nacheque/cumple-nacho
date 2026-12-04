@@ -79,33 +79,39 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
 
     if (gameState.timer_status === 'COUNTDOWN') {
       setLiveMs(0);
-      setCountdownNum(3);
-
+      const startedMs = gameState.timer_started_at
+        ? new Date(gameState.timer_started_at).getTime()
+        : Date.now();
       const countdownKey = `${gameState.timer_player_id ?? ''}_${gameState.timer_started_at ?? ''}`;
-      const t1 = window.setTimeout(() => setCountdownNum(2), 900);
-      const t2 = window.setTimeout(() => setCountdownNum(1), 1800);
-      const t3 = window.setTimeout(() => {
-        setCountdownNum(0); // 0 = "¡YA!"
 
-        // Si este dispositivo es el Admin que inició la cuenta regresiva, pasar a RUNNING en DB
-        if (isAdminUnlocked && triggeredRunningForRef.current !== countdownKey) {
-          triggeredRunningForRef.current = countdownKey;
-          supabase
-            .from('game_state')
-            .update({
-              timer_status: 'RUNNING',
-              timer_started_at: new Date().toISOString(),
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', 1);
+      const tickCountdown = () => {
+        const elapsed = Math.max(0, Date.now() - startedMs);
+        if (elapsed < 900) {
+          setCountdownNum(3);
+        } else if (elapsed < 1800) {
+          setCountdownNum(2);
+        } else if (elapsed < 2700) {
+          setCountdownNum(1);
+        } else {
+          setCountdownNum(0); // 0 = "¡YA!"
+          if (isAdminUnlocked && triggeredRunningForRef.current !== countdownKey) {
+            triggeredRunningForRef.current = countdownKey;
+            supabase
+              .from('game_state')
+              .update({
+                timer_status: 'RUNNING',
+                timer_started_at: new Date().toISOString(),
+                updated_at: new Date().toISOString(),
+              })
+              .eq('id', 1);
+          }
         }
-      }, 2700);
-
-      return () => {
-        window.clearTimeout(t1);
-        window.clearTimeout(t2);
-        window.clearTimeout(t3);
       };
+
+      tickCountdown();
+      const interval = window.setInterval(tickCountdown, 50);
+
+      return () => window.clearInterval(interval);
     }
 
     if (gameState.timer_status === 'RUNNING') {
@@ -152,14 +158,18 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
   };
 
   const handleStopTimer = async () => {
-    if (!activeMatch || !gameState.timer_player_id) return;
-    const elapsedMs =
-      gameState.timer_status === 'RUNNING' && gameState.timer_started_at
-        ? Math.max(
-            100,
-            Math.round(Date.now() - new Date(gameState.timer_started_at).getTime())
-          )
-        : Math.max(100, liveMs);
+    if (
+      gameState.timer_status !== 'RUNNING' ||
+      !gameState.timer_started_at ||
+      !activeMatch ||
+      !gameState.timer_player_id
+    ) {
+      return;
+    }
+    const elapsedMs = Math.max(
+      100,
+      Math.round(Date.now() - new Date(gameState.timer_started_at).getTime())
+    );
 
     triggeredRunningForRef.current = null;
 
@@ -272,11 +282,16 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
             gameState.timer_status === 'COUNTDOWN') && (
             <button
               type="button"
+              disabled={gameState.timer_status !== 'RUNNING'}
               onClick={handleStopTimer}
-              className="btn-tactile mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-bombilla px-5 py-4 text-base font-extrabold text-tinta shadow-stamp-gold hover:bg-amber-400"
+              className="btn-tactile mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-red-600 px-5 py-4 text-base font-extrabold text-white shadow-stamp hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Square className="h-5 w-5 fill-current" />
-              <span>¡RUIDO DE MATE! (Frenar)</span>
+              <span>
+                {gameState.timer_status === 'RUNNING'
+                  ? '¡RUIDO DE MATE! (Frenar)'
+                  : 'Esperando el ¡YA!...'}
+              </span>
             </button>
           )}
 

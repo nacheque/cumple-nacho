@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -60,6 +60,67 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
   const [confirmResetMode, setConfirmResetMode] = useState<
     null | 'keep_players' | 'wipe_all'
   >(null);
+  const [adminCountdownNum, setAdminCountdownNum] = useState<number | null>(null);
+  const [adminLiveMs, setAdminLiveMs] = useState<number>(0);
+
+  useEffect(() => {
+    if (!isOpen || !isUnlocked || gameState.phase !== 'ROUND_VELOCIDAD') {
+      return;
+    }
+
+    if (gameState.timer_status === 'IDLE') {
+      setAdminCountdownNum(null);
+      setAdminLiveMs(0);
+      return;
+    }
+
+    if (gameState.timer_status === 'STOPPED') {
+      setAdminCountdownNum(null);
+      setAdminLiveMs(gameState.timer_final_ms ?? 0);
+      return;
+    }
+
+    if (gameState.timer_status === 'COUNTDOWN') {
+      setAdminLiveMs(0);
+      const startedMs = gameState.timer_started_at
+        ? new Date(gameState.timer_started_at).getTime()
+        : Date.now();
+
+      const tick = () => {
+        const elapsed = Math.max(0, Date.now() - startedMs);
+        if (elapsed < 900) setAdminCountdownNum(3);
+        else if (elapsed < 1800) setAdminCountdownNum(2);
+        else if (elapsed < 2700) setAdminCountdownNum(1);
+        else setAdminCountdownNum(0);
+      };
+
+      tick();
+      const interval = window.setInterval(tick, 50);
+      return () => window.clearInterval(interval);
+    }
+
+    if (gameState.timer_status === 'RUNNING') {
+      setAdminCountdownNum(null);
+      const startMs = gameState.timer_started_at
+        ? new Date(gameState.timer_started_at).getTime()
+        : Date.now();
+
+      const tick = () => {
+        setAdminLiveMs(Math.max(0, Date.now() - startMs));
+      };
+
+      tick();
+      const interval = window.setInterval(tick, 30);
+      return () => window.clearInterval(interval);
+    }
+  }, [
+    isOpen,
+    isUnlocked,
+    gameState.phase,
+    gameState.timer_status,
+    gameState.timer_started_at,
+    gameState.timer_final_ms,
+  ]);
 
   const rankedPlayers = useMemo(() => sortPlayersByRanking(players), [players]);
   const playerMap = useMemo(
@@ -363,6 +424,10 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
 
   const handleStopSpeedTimer = () =>
     runAction('Tiempo oficial registrado.', async () => {
+      if (gameState.timer_status !== 'RUNNING' || !gameState.timer_started_at) {
+        return false;
+      }
+
       const targetMatch =
         currentRoundMatches.find((m) => m.id === gameState.active_match_id) ||
         currentRoundMatches.find(
@@ -370,17 +435,12 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
             m.player1_id === gameState.timer_player_id ||
             m.player2_id === gameState.timer_player_id
         );
-      if (!targetMatch || !gameState.timer_player_id) return;
+      if (!targetMatch || !gameState.timer_player_id) return false;
 
-      const elapsedMs =
-        gameState.timer_status === 'RUNNING' && gameState.timer_started_at
-          ? Math.max(
-              100,
-              Math.round(
-                Date.now() - new Date(gameState.timer_started_at).getTime()
-              )
-            )
-          : 100;
+      const elapsedMs = Math.max(
+        100,
+        Math.round(Date.now() - new Date(gameState.timer_started_at).getTime())
+      );
 
       const isP1 = targetMatch.player1_id === gameState.timer_player_id;
       const updateMatchPayload = isP1
@@ -761,31 +821,46 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                 {gameState.phase === 'ROUND_VELOCIDAD' && (
                   <div className="space-y-3">
                     {/* Control global del cronómetro desde el Drawer */}
-                    <div className="rounded-2xl border border-yerba/30 bg-yerba-suave/60 p-3 space-y-2">
-                      <div className="flex items-center justify-between text-xs font-bold text-yerba">
-                        <span className="inline-flex items-center gap-1.5">
-                          <Timer className="h-3.5 w-3.5" />
-                          Estado del reloj: {gameState.timer_status}
-                        </span>
-                        {gameState.timer_player_id && (
-                          <span className="text-tinta">
-                            {playerMap.get(gameState.timer_player_id)?.avatar}{' '}
-                            {playerMap.get(gameState.timer_player_id)?.alias}
-                          </span>
+                    <div className="rounded-2xl border-2 border-yerba bg-yerba-oscuro p-4 text-center text-white space-y-3">
+                      <div className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-bombilla-claro">
+                        <Timer className="h-3.5 w-3.5 text-bombilla" />
+                        {gameState.timer_player_id &&
+                        playerMap.get(gameState.timer_player_id)
+                          ? `Turno de: ${playerMap.get(gameState.timer_player_id)?.avatar} ${playerMap.get(gameState.timer_player_id)?.alias}`
+                          : 'Cronómetro Oficial'}
+                      </div>
+
+                      <div className="py-1">
+                        {gameState.timer_status === 'COUNTDOWN' &&
+                        adminCountdownNum !== null ? (
+                          <div className="font-display text-3xl font-extrabold text-bombilla">
+                            {adminCountdownNum === 0
+                              ? '¡YA!'
+                              : `Preparados: ${adminCountdownNum}...`}
+                          </div>
+                        ) : (
+                          <div className="font-mono text-4xl font-extrabold tracking-tight text-white">
+                            {(adminLiveMs / 1000).toFixed(2)}
+                            <span className="ml-1 text-xl text-bombilla">s</span>
+                          </div>
                         )}
                       </div>
 
-                      <div className="flex flex-wrap gap-2">
+                      <div className="space-y-2">
                         {(gameState.timer_status === 'COUNTDOWN' ||
                           gameState.timer_status === 'RUNNING') && (
                           <button
                             type="button"
-                            disabled={busy}
+                            disabled={busy || gameState.timer_status !== 'RUNNING'}
                             onClick={handleStopSpeedTimer}
-                            className="btn-tactile flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-bombilla px-3 py-2 text-xs font-extrabold text-tinta shadow-stamp-gold hover:bg-amber-400"
+                            className="btn-tactile flex w-full items-center justify-center gap-2 rounded-2xl bg-red-600 px-4 py-3.5 text-sm font-extrabold text-white shadow-stamp hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
                           >
-                            <Square className="h-3.5 w-3.5 fill-current" />
-                            ¡RUIDO DE MATE! (Frenar)
+                            <Square className="h-4 w-4 fill-current" />
+                            <span>
+                              {gameState.timer_status === 'RUNNING'
+                                ? '⏹ ¡RUIDO DE MATE! (Frenar)'
+                                : 'Esperando el ¡YA!...'}
+                            </span>
                           </button>
                         )}
                         {gameState.timer_status !== 'IDLE' && (
@@ -793,7 +868,7 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                             type="button"
                             disabled={busy}
                             onClick={handleResetSpeedTimer}
-                            className="inline-flex items-center justify-center gap-1 rounded-xl border border-cuero bg-white px-3 py-2 text-xs font-bold text-calabaza hover:border-yerba"
+                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3 py-2 text-xs font-bold text-yerba-suave hover:bg-white/20"
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
                             Reiniciar Reloj
