@@ -467,8 +467,32 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
       return generateFinal(updatedPoints);
     });
 
+  const syncQuizPointsIfMissing = async () => {
+    const missing = players.filter(
+      (p) =>
+        Boolean(p.quiz_finished_at) &&
+        (p.points ?? 0) === 0 &&
+        p.quiz_score > 0
+    );
+    if (missing.length === 0) return;
+
+    await Promise.all(
+      missing.map(async (p) => {
+        const { error } = await supabase
+          .from('players')
+          .update({ points: p.quiz_score * 10 })
+          .eq('id', p.id);
+        if (error) throw error;
+      })
+    );
+  };
+
   const handleManualPhaseChange = (targetPhase: Phase, shortLabel: string) =>
     runAction(`Fase cambiada a ${shortLabel}.`, async () => {
+      if (targetPhase === 'RANKING') {
+        await syncQuizPointsIfMissing();
+      }
+
       const matchRounds: MatchRound[] = [
         'ROUND_MONTANA',
         'ROUND_SONORIDAD',
@@ -479,14 +503,30 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
 
       if (matchRounds.includes(targetPhase as MatchRound)) {
         const round = targetPhase as MatchRound;
-        const existing = matches.filter((m) => m.round === round);
-        if (existing.length === 0) {
-          if (round === 'ROUND_MONTANA') return generateMontana();
-          if (round === 'ROUND_SONORIDAD') return generateSonoridad();
-          if (round === 'ROUND_VELOCIDAD') return generateVelocidad();
-          if (round === 'ROUND_SENSORIAL') return generateSensorial();
-          if (round === 'ROUND_FINAL') return generateFinal();
+        if (round === 'ROUND_MONTANA') {
+          const hasPoll = matches.some((m) => m.round === round && m.is_poll);
+          if (!hasPoll) return generateMontana();
+        } else if (round === 'ROUND_SONORIDAD') {
+          const hasPoll = matches.some((m) => m.round === round && m.is_poll);
+          if (!hasPoll) return generateSonoridad();
+        } else if (round === 'ROUND_VELOCIDAD') {
+          const hasQueue = matches.some(
+            (m) =>
+              m.round === round &&
+              !m.is_poll &&
+              m.player1_id &&
+              !m.player2_id
+          );
+          if (!hasQueue) return generateVelocidad();
+        } else {
+          const existing = matches.filter((m) => m.round === round);
+          if (existing.length === 0) {
+            if (round === 'ROUND_SENSORIAL') return generateSensorial();
+            if (round === 'ROUND_FINAL') return generateFinal();
+          }
         }
+
+        const existing = matches.filter((m) => m.round === round);
         const firstActive =
           existing.find((m) => !m.is_bye && !m.is_poll) || existing[0] || null;
         await setPhase(targetPhase, {
@@ -751,9 +791,10 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                       type="button"
                       disabled={busy}
                       onClick={() =>
-                        runAction('Mostrando Tabla de Posiciones.', () =>
-                          setPhase('RANKING')
-                        )
+                        runAction('Mostrando Tabla de Posiciones.', async () => {
+                          await syncQuizPointsIfMissing();
+                          await setPhase('RANKING');
+                        })
                       }
                       className="btn-tactile w-full rounded-2xl bg-yerba px-4 py-3.5 text-sm font-extrabold text-white shadow-stamp hover:bg-yerba-hoja disabled:opacity-50"
                     >

@@ -26,10 +26,10 @@ export const RankingView: React.FC<RankingViewProps> = ({
           Liga Matera en Vivo
         </span>
         <h2 className="mt-2 font-display text-2xl font-bold text-tinta">
-          Tabla de Posiciones de la Liga
+          Tabla General de Puntos
         </h2>
         <p className="mt-1 text-xs text-calabaza">
-          Ordenada por puntos acumulados. En caso de empate define la Trivia (puntaje y tiempo). Los 2 mejores puntajes clasifican a la Gran Final.
+          Tabla General de Puntos — Top 2 pasan a la Gran Final (desempate por Trivia: puntaje y tiempo).
         </p>
 
         {/* Podio Top 3 */}
@@ -156,8 +156,8 @@ export const RankingView: React.FC<RankingViewProps> = ({
                   </div>
                 </div>
 
-                <div className="shrink-0">
-                  <span className="rounded-full border border-yerba/25 bg-white px-3 py-1 text-xs font-extrabold text-yerba">
+                <div className="shrink-0 text-right">
+                  <span className="inline-block rounded-full border border-yerba/25 bg-white px-3 py-1 text-sm font-extrabold text-yerba">
                     {player.points ?? 0} pts
                   </span>
                 </div>

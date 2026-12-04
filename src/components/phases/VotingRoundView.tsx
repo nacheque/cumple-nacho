@@ -104,8 +104,8 @@ export const VotingRoundView: React.FC<VotingRoundViewProps> = ({
         </h2>
         <p className="mt-1 text-sm text-calabaza">
           {isMontana
-            ? 'Todos arman su mate y suman puntos para la Liga. Votá al cebador con la mejor montaña de yerba (1° +100, 2° +70, 3° +50, resto +25 pts).'
-            : 'Todos compiten por el sorbido más limpio y folklórico. Votá al mejor ruido del mate para sumar puntos en la Liga (1° +100, 2° +70, 3° +50, resto +25 pts).'}
+            ? 'Participa toda la Liga en simultáneo. Votá al cebador con el mejor armado y montaña de yerba (1° +100, 2° +70, 3° +50, resto +25 pts).'
+            : 'Participa toda la Liga en simultáneo. Votá al cebador con el mejor sonido y sorbido folklórico del mate (1° +100, 2° +70, 3° +50, resto +25 pts).'}
         </p>
       </div>
 

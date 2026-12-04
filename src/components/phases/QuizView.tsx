@@ -139,8 +139,9 @@ export const QuizView: React.FC<QuizViewProps> = ({
     const score = QUIZ_QUESTIONS.reduce((acc, q) => {
       return acc + (updatedAnswers[q.id] === q.correctIndex ? 1 : 0);
     }, 0);
+    const earnedPoints = score * 10;
 
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from('players')
       .update({
         quiz_started_at:
@@ -148,11 +149,13 @@ export const QuizView: React.FC<QuizViewProps> = ({
         quiz_finished_at: finishedAt.toISOString(),
         quiz_time_ms: totalTimeMs,
         quiz_score: score,
-        points: (currentPlayer.points || 0) + score * 10,
+        points: (currentPlayer.points || 0) + earnedPoints,
       })
-      .eq('id', currentPlayer.id);
+      .eq('id', currentPlayer.id)
+      .select('*')
+      .single();
 
-    if (error) {
+    if (error || !data) {
       setSubmitError('Error al guardar tus respuestas. Tocá de nuevo para reintentar.');
       setSelectedOption(null);
       setSubmitting(false);
