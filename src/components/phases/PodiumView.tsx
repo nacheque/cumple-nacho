@@ -166,7 +166,6 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
   const stageBadges = [
     {
       title: '1° Trivia Matera',
-      bombillaColor: 'Bombilla Verde Yerba',
       icon: Sparkles,
       winner: ranked[0]
         ? `${ranked[0].avatar} ${ranked[0].alias} (${ranked[0].quiz_score}/11 en ${formatSeconds(ranked[0].quiz_time_ms)})`
@@ -174,19 +173,16 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
     },
     {
       title: 'Montaña o Laguna',
-      bombillaColor: 'Bombilla Tierra',
       icon: Mountain,
       winner: getStageWinnersText('ROUND_MONTANA'),
     },
     {
       title: 'El Ruido del Mate',
-      bombillaColor: 'Bombilla Cobre',
       icon: Volume2,
       winner: getStageWinnersText('ROUND_SONORIDAD'),
     },
     {
       title: 'Batalla de Velocidad',
-      bombillaColor: 'Bombilla Plata',
       icon: Zap,
       winner: fastestSpeedRecord
         ? `${getStageWinnersText('ROUND_VELOCIDAD')} (Récord: ${fastestSpeedRecord.player.alias} ${formatSeconds(fastestSpeedRecord.ms)})`
@@ -194,13 +190,11 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
     },
     {
       title: 'Desafío Sensorial',
-      bombillaColor: 'Bombilla Bicolor',
       icon: Users,
       winner: getStageWinnersText('ROUND_SENSORIAL'),
     },
     {
       title: 'Mate Invertido 180°',
-      bombillaColor: 'Bombilla Dorada Mayor',
       icon: RotateCw,
       winner: champion ? `${champion.avatar} ${champion.alias}` : 'Sin definir',
     },
@@ -247,16 +241,16 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
           </div>
 
           <div className="bg-bombilla-claro/60 px-5 py-3 text-xs font-bold text-calabaza">
-            🎁 Momento oficial de entrega de bombillas de colores y aplauso general
+            🧉 ¡Aplauso general para todos los cebadores del Cumple de Nacho!
           </div>
         </div>
 
-        {/* Historial para entrega de bombillas */}
+        {/* Cuadro de honor por etapa */}
         <div className="rounded-3xl border-2 border-cuero bg-white p-5 shadow-card">
           <div className="mb-4 flex items-center gap-2">
             <Award className="h-5 w-5 text-bombilla" />
             <h3 className="font-display text-lg font-bold text-tinta">
-              Entrega de Bombillas de Colores
+              Cuadro de Honor del Torneo
             </h3>
           </div>
 
@@ -268,14 +262,9 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
                   key={stage.title}
                   className="rounded-2xl border border-cuero bg-pergamino/50 p-3.5"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-yerba">
-                      <Icon className="h-3.5 w-3.5 text-bombilla" />
-                      {stage.title}
-                    </span>
-                    <span className="rounded-full border border-bombilla/50 bg-bombilla-claro px-2 py-0.5 text-[10px] font-bold text-calabaza">
-                      {stage.bombillaColor}
-                    </span>
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-yerba">
+                    <Icon className="h-3.5 w-3.5 text-bombilla" />
+                    <span>{stage.title}</span>
                   </div>
                   <p className="mt-1.5 text-sm font-bold text-tinta">
                     {stage.winner}

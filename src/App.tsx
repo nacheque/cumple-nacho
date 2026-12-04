@@ -23,6 +23,8 @@ import {
 import { isSupabaseConfigured } from './lib/supabase';
 import { Player } from './types/tournament';
 
+const ADMIN_UNLOCKED_KEY = 'torneo_matero_admin_unlocked';
+
 export const App: React.FC = () => {
   const {
     gameState,
@@ -40,7 +42,22 @@ export const App: React.FC = () => {
     getSavedPlayerId()
   );
   const [isAdminOpen, setIsAdminOpen] = useState(false);
-  const [isAdminUnlocked, setIsAdminUnlocked] = useState(false);
+  const [isAdminUnlocked, setIsAdminUnlocked] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(ADMIN_UNLOCKED_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleUnlockAdmin = () => {
+    try {
+      sessionStorage.setItem(ADMIN_UNLOCKED_KEY, 'true');
+    } catch {
+      // Ignorar errores de almacenamiento
+    }
+    setIsAdminUnlocked(true);
+  };
 
   const currentPlayer = useMemo(
     () => players.find((p) => p.id === playerId) || null,
@@ -203,7 +220,7 @@ export const App: React.FC = () => {
       <AdminDrawer
         isOpen={isAdminOpen}
         isUnlocked={isAdminUnlocked}
-        onUnlock={() => setIsAdminUnlocked(true)}
+        onUnlock={handleUnlockAdmin}
         onClose={() => setIsAdminOpen(false)}
         gameState={gameState}
         players={players}

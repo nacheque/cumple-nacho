@@ -1,13 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   Check,
   Crown,
   Lock,
+  Play,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
   Sparkles,
+  Square,
+  Timer,
   Trash2,
   UserPlus,
   X,
@@ -75,6 +79,11 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
       .sort((a, b) => a.match_order - b.match_order);
   }, [matches, gameState.phase]);
 
+  const pendingWinnersCount = useMemo(
+    () => currentRoundMatches.filter((m) => !m.is_bye && !m.winner_id).length,
+    [currentRoundMatches]
+  );
+
   const sensorialPollMatch = useMemo(
     () => matches.find((m) => m.round === 'ROUND_SENSORIAL' && m.is_poll) || null,
     [matches]
@@ -104,11 +113,15 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
     }
   };
 
-  const runAction = async (label: string, fn: () => Promise<void>) => {
+  const runAction = async (label: string, fn: () => Promise<boolean | void>) => {
     setBusy(true);
     setStatusMsg(null);
     try {
-      await fn();
+      const outcome = await fn();
+      if (outcome === false) {
+        setStatusMsg('Acción cancelada.');
+        return;
+      }
       await onRefresh();
       setStatusMsg(label);
     } catch (err) {
@@ -139,14 +152,32 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
   const replaceRoundMatches = async (
     round: MatchRound,
     drafts: ReturnType<typeof buildSeededMatchups>
-  ) => {
+  ): Promise<{ cancelled: boolean; firstId: string | null }> => {
+    const existingRoundMatchIds = new Set(
+      matches.filter((m) => m.round === round).map((m) => m.id)
+    );
+    const existingVotesCount = votes.filter((v) =>
+      existingRoundMatchIds.has(v.match_id)
+    ).length;
+
+    if (existingVotesCount > 0) {
+      const confirmed = window.confirm(
+        `Ya hay ${existingVotesCount} ${
+          existingVotesCount === 1 ? 'voto registrado' : 'votos registrados'
+        } en esta ronda. Si regenerás los cruces se borrarán esos votos. ¿Querés continuar?`
+      );
+      if (!confirmed) {
+        return { cancelled: true, firstId: null };
+      }
+    }
+
     const { error: delError } = await supabase
       .from('matches')
       .delete()
       .eq('round', round);
     if (delError) throw delError;
 
-    if (drafts.length === 0) return null;
+    if (drafts.length === 0) return { cancelled: false, firstId: null };
 
     const { data, error: insError } = await supabase
       .from('matches')
@@ -168,101 +199,242 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
         .eq('id', firstActive.id);
     }
 
-    return firstActive?.id ?? null;
+    return { cancelled: false, firstId: firstActive?.id ?? null };
+  };
+
+  const generateMontana = async () => {
+    const drafts = buildSeededMatchups(rankedPlayers, 'ROUND_MONTANA');
+    const result = await replaceRoundMatches('ROUND_MONTANA', drafts);
+    if (result.cancelled) return false;
+    await setPhase('ROUND_MONTANA', { active_match_id: result.firstId });
+  };
+
+  const generateSonoridad = async () => {
+    const winners = getRoundWinners(matches, 'ROUND_MONTANA', rankedPlayers);
+    const pool = winners.length > 0 ? winners : rankedPlayers;
+    const drafts = buildSeededMatchups(pool, 'ROUND_SONORIDAD');
+    const result = await replaceRoundMatches('ROUND_SONORIDAD', drafts);
+    if (result.cancelled) return false;
+    await setPhase('ROUND_SONORIDAD', { active_match_id: result.firstId });
+  };
+
+  const generateVelocidad = async () => {
+    const winners = getRoundWinners(matches, 'ROUND_SONORIDAD', rankedPlayers);
+    const pool = winners.length > 0 ? winners : rankedPlayers;
+    const drafts = buildSeededMatchups(pool, 'ROUND_VELOCIDAD');
+    const result = await replaceRoundMatches('ROUND_VELOCIDAD', drafts);
+    if (result.cancelled) return false;
+    await setPhase('ROUND_VELOCIDAD', { active_match_id: result.firstId });
+  };
+
+  const generateSensorial = async () => {
+    let pool = [...velocidadWinners];
+    if (pool.length === 0) {
+      pool = [...rankedPlayers];
+    }
+    if (repescaPlayerId) {
+      const extra = playerMap.get(repescaPlayerId);
+      if (extra && !pool.some((p) => p.id === extra.id)) {
+        pool.push(extra);
+      }
+    }
+    const drafts = buildSensorialDuplas(pool);
+    const result = await replaceRoundMatches('ROUND_SENSORIAL', drafts);
+    if (result.cancelled) return false;
+    setRepescaPlayerId('');
+    await setPhase('ROUND_SENSORIAL', { active_match_id: result.firstId });
+  };
+
+  const generateFinal = async () => {
+    const sensorialDuplas = matches
+      .filter((m) => m.round === 'ROUND_SENSORIAL' && !m.is_poll)
+      .sort((a, b) => a.match_order - b.match_order);
+
+    const markedWinners = sensorialDuplas.filter((d) => Boolean(d.winner_id));
+    let finalistIds: string[] = [];
+
+    if (markedWinners.length > 0) {
+      for (const d of markedWinners) {
+        finalistIds.push(...getMatchParticipantIds(d));
+      }
+    } else if (sensorialDuplas.length > 0) {
+      // Fallback: dupla más votada o primera dupla
+      const pollVotes = sensorialPollMatch
+        ? votes.filter((v) => v.match_id === sensorialPollMatch.id)
+        : [];
+      const sortedByVotes = [...sensorialDuplas].sort((a, b) => {
+        const va = pollVotes.filter((v) => v.voted_for_id === a.id).length;
+        const vb = pollVotes.filter((v) => v.voted_for_id === b.id).length;
+        return vb - va;
+      });
+      finalistIds = getMatchParticipantIds(sortedByVotes[0]);
+    } else {
+      finalistIds = rankedPlayers.slice(0, 2).map((p) => p.id);
+    }
+
+    const uniqueFinalists = Array.from(new Set(finalistIds));
+    const drafts = [
+      {
+        round: 'ROUND_FINAL' as MatchRound,
+        match_order: 1,
+        player1_id: uniqueFinalists[0] ?? null,
+        player2_id: uniqueFinalists[1] ?? null,
+        player3_id: uniqueFinalists[2] ?? null,
+        participant_ids: uniqueFinalists,
+        is_bye: false,
+        is_poll: false,
+        winner_id: null,
+        status: 'ACTIVE' as const,
+      },
+    ];
+
+    const result = await replaceRoundMatches('ROUND_FINAL', drafts);
+    if (result.cancelled) return false;
+    await setPhase('ROUND_FINAL', {
+      active_match_id: result.firstId,
+      final_hold_started_at: null,
+    });
   };
 
   const handleGenerateMontana = () =>
-    runAction('Cruces de Montaña generados.', async () => {
-      const drafts = buildSeededMatchups(rankedPlayers, 'ROUND_MONTANA');
-      const firstId = await replaceRoundMatches('ROUND_MONTANA', drafts);
-      await setPhase('ROUND_MONTANA', { active_match_id: firstId });
-    });
+    runAction('Cruces de Montaña generados.', generateMontana);
 
   const handleAdvanceToSonoridad = () =>
-    runAction('Cruces de Sonoridad generados.', async () => {
-      const winners = getRoundWinners(matches, 'ROUND_MONTANA', rankedPlayers);
-      const pool = winners.length > 0 ? winners : rankedPlayers;
-      const drafts = buildSeededMatchups(pool, 'ROUND_SONORIDAD');
-      const firstId = await replaceRoundMatches('ROUND_SONORIDAD', drafts);
-      await setPhase('ROUND_SONORIDAD', { active_match_id: firstId });
-    });
+    runAction('Cruces de Sonoridad generados.', generateSonoridad);
 
   const handleAdvanceToVelocidad = () =>
-    runAction('Cruces de Velocidad generados.', async () => {
-      const winners = getRoundWinners(matches, 'ROUND_SONORIDAD', rankedPlayers);
-      const pool = winners.length > 0 ? winners : rankedPlayers;
-      const drafts = buildSeededMatchups(pool, 'ROUND_VELOCIDAD');
-      const firstId = await replaceRoundMatches('ROUND_VELOCIDAD', drafts);
-      await setPhase('ROUND_VELOCIDAD', { active_match_id: firstId });
-    });
+    runAction('Cruces de Velocidad generados.', generateVelocidad);
 
   const handleAdvanceToSensorial = () =>
-    runAction('Duplas sensoriales sorteadas al azar.', async () => {
-      let pool = [...velocidadWinners];
-      if (pool.length === 0) {
-        pool = [...rankedPlayers];
-      }
-      if (repescaPlayerId) {
-        const extra = playerMap.get(repescaPlayerId);
-        if (extra && !pool.some((p) => p.id === extra.id)) {
-          pool.push(extra);
-        }
-      }
-      const drafts = buildSensorialDuplas(pool);
-      const firstId = await replaceRoundMatches('ROUND_SENSORIAL', drafts);
-      setRepescaPlayerId('');
-      await setPhase('ROUND_SENSORIAL', { active_match_id: firstId });
-    });
+    runAction('Duplas sensoriales sorteadas al azar.', generateSensorial);
 
   const handleAdvanceToFinal = () =>
-    runAction('Gran Final de Mate Invertido lista.', async () => {
-      const sensorialDuplas = matches
-        .filter((m) => m.round === 'ROUND_SENSORIAL' && !m.is_poll)
-        .sort((a, b) => a.match_order - b.match_order);
+    runAction('Gran Final de Mate Invertido lista.', generateFinal);
 
-      const markedWinners = sensorialDuplas.filter((d) => Boolean(d.winner_id));
-      let finalistIds: string[] = [];
-
-      if (markedWinners.length > 0) {
-        for (const d of markedWinners) {
-          finalistIds.push(...getMatchParticipantIds(d));
-        }
-      } else if (sensorialDuplas.length > 0) {
-        // Fallback: dupla más votada o primera dupla
-        const pollVotes = sensorialPollMatch
-          ? votes.filter((v) => v.match_id === sensorialPollMatch.id)
-          : [];
-        const sortedByVotes = [...sensorialDuplas].sort((a, b) => {
-          const va = pollVotes.filter((v) => v.voted_for_id === a.id).length;
-          const vb = pollVotes.filter((v) => v.voted_for_id === b.id).length;
-          return vb - va;
-        });
-        finalistIds = getMatchParticipantIds(sortedByVotes[0]);
-      } else {
-        finalistIds = rankedPlayers.slice(0, 2).map((p) => p.id);
-      }
-
-      const uniqueFinalists = Array.from(new Set(finalistIds));
-      const drafts = [
-        {
-          round: 'ROUND_FINAL' as MatchRound,
-          match_order: 1,
-          player1_id: uniqueFinalists[0] ?? null,
-          player2_id: uniqueFinalists[1] ?? null,
-          player3_id: uniqueFinalists[2] ?? null,
-          participant_ids: uniqueFinalists,
-          is_bye: false,
-          is_poll: false,
-          winner_id: null,
-          status: 'ACTIVE' as const,
-        },
+  const handleManualPhaseChange = (targetPhase: Phase, shortLabel: string) =>
+    runAction(`Fase cambiada a ${shortLabel}.`, async () => {
+      const matchRounds: MatchRound[] = [
+        'ROUND_MONTANA',
+        'ROUND_SONORIDAD',
+        'ROUND_VELOCIDAD',
+        'ROUND_SENSORIAL',
+        'ROUND_FINAL',
       ];
 
-      const finalId = await replaceRoundMatches('ROUND_FINAL', drafts);
-      await setPhase('ROUND_FINAL', {
-        active_match_id: finalId,
-        final_hold_started_at: null,
-      });
+      if (matchRounds.includes(targetPhase as MatchRound)) {
+        const round = targetPhase as MatchRound;
+        const existing = matches.filter((m) => m.round === round && !m.is_poll);
+        if (existing.length === 0) {
+          if (round === 'ROUND_MONTANA') return generateMontana();
+          if (round === 'ROUND_SONORIDAD') return generateSonoridad();
+          if (round === 'ROUND_VELOCIDAD') return generateVelocidad();
+          if (round === 'ROUND_SENSORIAL') return generateSensorial();
+          if (round === 'ROUND_FINAL') return generateFinal();
+        }
+        const firstActive =
+          existing.find((m) => !m.is_bye && m.status !== 'COMPLETED') ||
+          existing.find((m) => !m.is_bye) ||
+          existing[0] ||
+          null;
+        await setPhase(targetPhase, {
+          active_match_id: firstActive?.id ?? null,
+        });
+        return;
+      }
+
+      await setPhase(targetPhase);
+    });
+
+  const handleStartSpeedCountdown = (matchId: string, playerId: string) =>
+    runAction('Cuenta regresiva iniciada.', async () => {
+      const { error } = await supabase
+        .from('game_state')
+        .update({
+          active_match_id: matchId,
+          timer_player_id: playerId,
+          timer_status: 'COUNTDOWN',
+          timer_started_at: new Date().toISOString(),
+          timer_final_ms: null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', 1);
+      if (error) throw error;
+    });
+
+  const handleStopSpeedTimer = () =>
+    runAction('Tiempo oficial registrado.', async () => {
+      const targetMatch =
+        currentRoundMatches.find((m) => m.id === gameState.active_match_id) ||
+        currentRoundMatches.find(
+          (m) =>
+            m.player1_id === gameState.timer_player_id ||
+            m.player2_id === gameState.timer_player_id
+        );
+      if (!targetMatch || !gameState.timer_player_id) return;
+
+      const elapsedMs =
+        gameState.timer_status === 'RUNNING' && gameState.timer_started_at
+          ? Math.max(
+              100,
+              Math.round(
+                Date.now() - new Date(gameState.timer_started_at).getTime()
+              )
+            )
+          : 100;
+
+      const isP1 = targetMatch.player1_id === gameState.timer_player_id;
+      const updateMatchPayload = isP1
+        ? { player1_time_ms: elapsedMs }
+        : { player2_time_ms: elapsedMs };
+
+      const [matchRes, stateRes] = await Promise.all([
+        supabase
+          .from('matches')
+          .update(updateMatchPayload)
+          .eq('id', targetMatch.id),
+        supabase
+          .from('game_state')
+          .update({
+            timer_status: 'STOPPED',
+            timer_final_ms: elapsedMs,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', 1),
+      ]);
+      if (matchRes.error) throw matchRes.error;
+      if (stateRes.error) throw stateRes.error;
+    });
+
+  const handleResetSpeedTimer = () =>
+    runAction('Reloj reiniciado.', async () => {
+      const { error } = await supabase
+        .from('game_state')
+        .update({
+          timer_status: 'IDLE',
+          timer_started_at: null,
+          timer_player_id: null,
+          timer_final_ms: null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', 1);
+      if (error) throw error;
+    });
+
+  const handleToggleSpeedPenalty = (match: Match, slot: 1 | 2) =>
+    runAction('Penalización actualizada.', async () => {
+      const currentPenalty =
+        slot === 1 ? match.player1_penalty_ms : match.player2_penalty_ms;
+      const nextPenalty = currentPenalty > 0 ? 0 : 5000;
+      const payload =
+        slot === 1
+          ? { player1_penalty_ms: nextPenalty }
+          : { player2_penalty_ms: nextPenalty };
+
+      const { error } = await supabase
+        .from('matches')
+        .update(payload)
+        .eq('id', match.id);
+      if (error) throw error;
     });
 
   const handleSpotlightMatch = (matchId: string) =>
@@ -562,9 +734,16 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                       })}
                     </div>
 
+                    {pendingWinnersCount > 0 && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+                        Falta confirmar el ganador en {pendingWinnersCount}{' '}
+                        {pendingWinnersCount === 1 ? 'duelo' : 'duelos'} antes de avanzar.
+                      </div>
+                    )}
+
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || pendingWinnersCount > 0}
                       onClick={
                         gameState.phase === 'ROUND_MONTANA'
                           ? handleAdvanceToSonoridad
@@ -581,9 +760,47 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
 
                 {gameState.phase === 'ROUND_VELOCIDAD' && (
                   <div className="space-y-3">
-                    <p className="text-xs text-calabaza">
-                      Usá los botones de cuenta regresiva y frenado directamente en los duelos de la pantalla principal o confirmá acá los ganadores.
-                    </p>
+                    {/* Control global del cronómetro desde el Drawer */}
+                    <div className="rounded-2xl border border-yerba/30 bg-yerba-suave/60 p-3 space-y-2">
+                      <div className="flex items-center justify-between text-xs font-bold text-yerba">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Timer className="h-3.5 w-3.5" />
+                          Estado del reloj: {gameState.timer_status}
+                        </span>
+                        {gameState.timer_player_id && (
+                          <span className="text-tinta">
+                            {playerMap.get(gameState.timer_player_id)?.avatar}{' '}
+                            {playerMap.get(gameState.timer_player_id)?.alias}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        {(gameState.timer_status === 'COUNTDOWN' ||
+                          gameState.timer_status === 'RUNNING') && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={handleStopSpeedTimer}
+                            className="btn-tactile flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-bombilla px-3 py-2 text-xs font-extrabold text-tinta shadow-stamp-gold hover:bg-amber-400"
+                          >
+                            <Square className="h-3.5 w-3.5 fill-current" />
+                            ¡RUIDO DE MATE! (Frenar)
+                          </button>
+                        )}
+                        {gameState.timer_status !== 'IDLE' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={handleResetSpeedTimer}
+                            className="inline-flex items-center justify-center gap-1 rounded-xl border border-cuero bg-white px-3 py-2 text-xs font-bold text-calabaza hover:border-yerba"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            Reiniciar Reloj
+                          </button>
+                        )}
+                      </div>
+                    </div>
 
                     {currentRoundMatches.map((m) => {
                       const p1 = m.player1_id ? playerMap.get(m.player1_id) : undefined;
@@ -632,24 +849,64 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                             </button>
                           </div>
                           <div className="grid grid-cols-2 gap-2">
-                            {[p1, p2].map((cand) => {
+                            {[
+                              { cand: p1, slot: 1 as const, baseMs: m.player1_time_ms, penaltyMs: m.player1_penalty_ms },
+                              { cand: p2, slot: 2 as const, baseMs: m.player2_time_ms, penaltyMs: m.player2_penalty_ms },
+                            ].map(({ cand, slot, baseMs, penaltyMs }) => {
                               if (!cand) return null;
                               const isWinner = m.winner_id === cand.id;
                               return (
-                                <button
-                                  key={cand.id}
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => handleSetWinner(m.id, cand.id)}
-                                  className={`rounded-xl px-2 py-1.5 text-xs font-bold ${
-                                    isWinner
-                                      ? 'bg-bombilla text-white'
-                                      : 'border border-cuero bg-white text-tinta'
-                                  }`}
-                                >
-                                  {isWinner ? '👑 ' : 'Gana '}
-                                  {cand.alias}
-                                </button>
+                                <div key={cand.id} className="space-y-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      busy ||
+                                      gameState.timer_status === 'COUNTDOWN' ||
+                                      gameState.timer_status === 'RUNNING'
+                                    }
+                                    onClick={() =>
+                                      handleStartSpeedCountdown(m.id, cand.id)
+                                    }
+                                    className="flex w-full items-center justify-center gap-1 rounded-xl bg-yerba px-2 py-1.5 text-[11px] font-bold text-white hover:bg-yerba-hoja disabled:opacity-50"
+                                  >
+                                    <Play className="h-3 w-3" />
+                                    Cuenta Regresiva
+                                  </button>
+
+                                  {baseMs !== null && (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        handleToggleSpeedPenalty(m, slot)
+                                      }
+                                      className={`flex w-full items-center justify-center gap-1 rounded-xl border px-2 py-1 text-[10px] font-bold ${
+                                        penaltyMs > 0
+                                          ? 'border-red-300 bg-red-50 text-red-700'
+                                          : 'border-cuero bg-white text-calabaza hover:border-bombilla'
+                                      }`}
+                                    >
+                                      <AlertTriangle className="h-2.5 w-2.5" />
+                                      {penaltyMs > 0
+                                        ? 'Quitar +5s'
+                                        : '+5s Penalización'}
+                                    </button>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => handleSetWinner(m.id, cand.id)}
+                                    className={`w-full rounded-xl px-2 py-1.5 text-xs font-bold ${
+                                      isWinner
+                                        ? 'bg-bombilla text-white'
+                                        : 'border border-cuero bg-white text-tinta'
+                                    }`}
+                                  >
+                                    {isWinner ? '👑 ' : 'Gana '}
+                                    {cand.alias}
+                                  </button>
+                                </div>
                               );
                             })}
                           </div>
@@ -682,9 +939,16 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                         </div>
                       )}
 
+                    {pendingWinnersCount > 0 && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
+                        Falta confirmar el ganador en {pendingWinnersCount}{' '}
+                        {pendingWinnersCount === 1 ? 'duelo' : 'duelos'} antes de avanzar.
+                      </div>
+                    )}
+
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || pendingWinnersCount > 0}
                       onClick={handleAdvanceToSensorial}
                       className="btn-tactile w-full rounded-2xl bg-yerba px-4 py-3 text-sm font-extrabold text-white shadow-stamp hover:bg-yerba-hoja disabled:opacity-50"
                     >
@@ -861,9 +1125,7 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                         type="button"
                         disabled={busy}
                         onClick={() =>
-                          runAction(`Fase cambiada a ${s.shortLabel}.`, () =>
-                            setPhase(s.phase)
-                          )
+                          handleManualPhaseChange(s.phase, s.shortLabel)
                         }
                         className={`rounded-xl px-2 py-1.5 text-[11px] font-bold transition ${
                           gameState.phase === s.phase

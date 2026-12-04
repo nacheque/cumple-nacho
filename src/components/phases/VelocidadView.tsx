@@ -4,6 +4,7 @@ import {
   Crown,
   Flame,
   Play,
+  RotateCcw,
   Square,
   Timer,
   Zap,
@@ -32,8 +33,7 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
 }) => {
   const [countdownNum, setCountdownNum] = useState<number | null>(null);
   const [liveMs, setLiveMs] = useState<number>(0);
-  const adminRunStartRef = useRef<number | null>(null);
-  const clientRunStartRef = useRef<number | null>(null);
+  const triggeredRunningForRef = useRef<string | null>(null);
 
   const playerMap = useMemo(
     () => new Map(players.map((p) => [p.id, p])),
@@ -61,19 +61,19 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
     );
   }, [gameState.active_match_id, roundMatches]);
 
-  // Sincronizar secuencia 3 - 2 - 1 - ¡YA! y cronómetro en centésimas
+  // Sincronizar secuencia 3 - 2 - 1 - ¡YA! y cronómetro en centésimas usando timer_started_at de Supabase
   useEffect(() => {
     if (gameState.timer_status === 'IDLE') {
       setCountdownNum(null);
       setLiveMs(0);
-      clientRunStartRef.current = null;
+      triggeredRunningForRef.current = null;
       return;
     }
 
     if (gameState.timer_status === 'STOPPED') {
       setCountdownNum(null);
       setLiveMs(gameState.timer_final_ms ?? 0);
-      clientRunStartRef.current = null;
+      triggeredRunningForRef.current = null;
       return;
     }
 
@@ -81,15 +81,15 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
       setLiveMs(0);
       setCountdownNum(3);
 
+      const countdownKey = `${gameState.timer_player_id ?? ''}_${gameState.timer_started_at ?? ''}`;
       const t1 = window.setTimeout(() => setCountdownNum(2), 900);
       const t2 = window.setTimeout(() => setCountdownNum(1), 1800);
       const t3 = window.setTimeout(() => {
         setCountdownNum(0); // 0 = "¡YA!"
-        clientRunStartRef.current = performance.now();
 
         // Si este dispositivo es el Admin que inició la cuenta regresiva, pasar a RUNNING en DB
-        if (isAdminUnlocked && adminRunStartRef.current === null) {
-          adminRunStartRef.current = performance.now();
+        if (isAdminUnlocked && triggeredRunningForRef.current !== countdownKey) {
+          triggeredRunningForRef.current = countdownKey;
           supabase
             .from('game_state')
             .update({
@@ -110,14 +110,16 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
 
     if (gameState.timer_status === 'RUNNING') {
       setCountdownNum(null);
-      if (clientRunStartRef.current === null) {
-        clientRunStartRef.current = performance.now();
-      }
-      const rafInterval = window.setInterval(() => {
-        if (clientRunStartRef.current !== null) {
-          setLiveMs(Math.max(0, Math.round(performance.now() - clientRunStartRef.current)));
-        }
-      }, 30);
+      const startMs = gameState.timer_started_at
+        ? new Date(gameState.timer_started_at).getTime()
+        : Date.now();
+
+      const updateLive = () => {
+        setLiveMs(Math.max(0, Date.now() - startMs));
+      };
+      updateLive();
+
+      const rafInterval = window.setInterval(updateLive, 30);
 
       return () => window.clearInterval(rafInterval);
     }
@@ -135,7 +137,7 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
 
   // Controles Admin rápidos para el cronómetro
   const handleStartCountdown = async (matchId: string, playerId: string) => {
-    adminRunStartRef.current = null;
+    triggeredRunningForRef.current = null;
     await supabase
       .from('game_state')
       .update({
@@ -151,12 +153,15 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
 
   const handleStopTimer = async () => {
     if (!activeMatch || !gameState.timer_player_id) return;
-    const startRef = adminRunStartRef.current ?? clientRunStartRef.current;
-    const elapsedMs = startRef
-      ? Math.max(100, Math.round(performance.now() - startRef))
-      : liveMs;
+    const elapsedMs =
+      gameState.timer_status === 'RUNNING' && gameState.timer_started_at
+        ? Math.max(
+            100,
+            Math.round(Date.now() - new Date(gameState.timer_started_at).getTime())
+          )
+        : Math.max(100, liveMs);
 
-    adminRunStartRef.current = null;
+    triggeredRunningForRef.current = null;
 
     const isP1 = activeMatch.player1_id === gameState.timer_player_id;
     const updateMatchPayload = isP1
@@ -174,6 +179,20 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
         })
         .eq('id', 1),
     ]);
+  };
+
+  const handleResetTimer = async () => {
+    triggeredRunningForRef.current = null;
+    await supabase
+      .from('game_state')
+      .update({
+        timer_status: 'IDLE',
+        timer_started_at: null,
+        timer_player_id: null,
+        timer_final_ms: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', 1);
   };
 
   const handleTogglePenalty = async (match: Match, slot: 1 | 2) => {
@@ -247,7 +266,7 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
             `🏁 Tiempo oficial registrado: ${formatSeconds(gameState.timer_final_ms)}`}
         </div>
 
-        {/* Botón gigante de frenado cuando Admin está desbloqueado */}
+        {/* Botón gigante de frenado / reinicio cuando Admin está desbloqueado */}
         {isAdminUnlocked &&
           (gameState.timer_status === 'RUNNING' ||
             gameState.timer_status === 'COUNTDOWN') && (
@@ -260,6 +279,17 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
               <span>¡RUIDO DE MATE! (Frenar)</span>
             </button>
           )}
+
+        {isAdminUnlocked && gameState.timer_status !== 'IDLE' && (
+          <button
+            type="button"
+            onClick={handleResetTimer}
+            className="mt-2.5 inline-flex items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-white/10 px-3.5 py-2 text-xs font-bold text-yerba-suave hover:bg-white/20"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            <span>Reiniciar Reloj</span>
+          </button>
+        )}
       </div>
 
       {/* Duelos de Velocidad */}
