@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Crown,
@@ -33,7 +33,6 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
 }) => {
   const [countdownNum, setCountdownNum] = useState<number | null>(null);
   const [liveMs, setLiveMs] = useState<number>(0);
-  const triggeredRunningForRef = useRef<string | null>(null);
 
   const playerMap = useMemo(
     () => new Map(players.map((p) => [p.id, p])),
@@ -61,80 +60,44 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
     );
   }, [gameState.active_match_id, roundMatches]);
 
-  // Sincronizar secuencia 3 - 2 - 1 - ¡YA! y cronómetro en centésimas usando timer_started_at de Supabase
+  // Sincronizar cuenta regresiva (diffMs < 0) y cronómetro en vivo (diffMs >= 0) desde timer_started_at
   useEffect(() => {
     if (gameState.timer_status === 'IDLE') {
       setCountdownNum(null);
       setLiveMs(0);
-      triggeredRunningForRef.current = null;
       return;
     }
 
     if (gameState.timer_status === 'STOPPED') {
       setCountdownNum(null);
       setLiveMs(gameState.timer_final_ms ?? 0);
-      triggeredRunningForRef.current = null;
       return;
     }
 
-    if (gameState.timer_status === 'COUNTDOWN') {
-      setLiveMs(0);
-      const startedMs = gameState.timer_started_at
-        ? new Date(gameState.timer_started_at).getTime()
-        : Date.now();
-      const countdownKey = `${gameState.timer_player_id ?? ''}_${gameState.timer_started_at ?? ''}`;
+    if (gameState.timer_status === 'RUNNING' && gameState.timer_started_at) {
+      const startMs = new Date(gameState.timer_started_at).getTime();
 
-      const tickCountdown = () => {
-        const elapsed = Math.max(0, Date.now() - startedMs);
-        if (elapsed < 900) {
-          setCountdownNum(3);
-        } else if (elapsed < 1800) {
-          setCountdownNum(2);
-        } else if (elapsed < 2700) {
-          setCountdownNum(1);
+      const tick = () => {
+        const diffMs = Date.now() - startMs;
+        if (diffMs < 0) {
+          setCountdownNum(Math.ceil(Math.abs(diffMs) / 1000));
+          setLiveMs(0);
         } else {
-          setCountdownNum(0); // 0 = "¡YA!"
-          if (isAdminUnlocked && triggeredRunningForRef.current !== countdownKey) {
-            triggeredRunningForRef.current = countdownKey;
-            supabase
-              .from('game_state')
-              .update({
-                timer_status: 'RUNNING',
-                timer_started_at: new Date().toISOString(),
-                updated_at: new Date().toISOString(),
-              })
-              .eq('id', 1);
-          }
+          setCountdownNum(null);
+          setLiveMs(diffMs);
         }
       };
 
-      tickCountdown();
-      const interval = window.setInterval(tickCountdown, 50);
+      tick();
+      const interval = window.setInterval(tick, 30);
 
       return () => window.clearInterval(interval);
-    }
-
-    if (gameState.timer_status === 'RUNNING') {
-      setCountdownNum(null);
-      const startMs = gameState.timer_started_at
-        ? new Date(gameState.timer_started_at).getTime()
-        : Date.now();
-
-      const updateLive = () => {
-        setLiveMs(Math.max(0, Date.now() - startMs));
-      };
-      updateLive();
-
-      const rafInterval = window.setInterval(updateLive, 30);
-
-      return () => window.clearInterval(rafInterval);
     }
   }, [
     gameState.timer_status,
     gameState.timer_started_at,
     gameState.timer_final_ms,
     gameState.timer_player_id,
-    isAdminUnlocked,
   ]);
 
   const activeRunner = gameState.timer_player_id
@@ -143,14 +106,13 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
 
   // Controles Admin rápidos para el cronómetro
   const handleStartCountdown = async (matchId: string, playerId: string) => {
-    triggeredRunningForRef.current = null;
     await supabase
       .from('game_state')
       .update({
         active_match_id: matchId,
         timer_player_id: playerId,
-        timer_status: 'COUNTDOWN',
-        timer_started_at: new Date().toISOString(),
+        timer_status: 'RUNNING',
+        timer_started_at: new Date(Date.now() + 3000).toISOString(),
         timer_final_ms: null,
         updated_at: new Date().toISOString(),
       })
@@ -166,12 +128,10 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
     ) {
       return;
     }
-    const elapsedMs = Math.max(
-      100,
-      Math.round(Date.now() - new Date(gameState.timer_started_at).getTime())
-    );
+    const diffMs = Date.now() - new Date(gameState.timer_started_at).getTime();
+    if (diffMs < 0) return;
 
-    triggeredRunningForRef.current = null;
+    const elapsedMs = Math.max(100, Math.round(diffMs));
 
     const isP1 = activeMatch.player1_id === gameState.timer_player_id;
     const updateMatchPayload = isP1
@@ -192,7 +152,6 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
   };
 
   const handleResetTimer = async () => {
-    triggeredRunningForRef.current = null;
     await supabase
       .from('game_state')
       .update({
@@ -255,7 +214,7 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
               key={countdownNum}
               className="animate-pop-in font-display text-6xl font-extrabold tracking-tight text-bombilla sm:text-7xl"
             >
-              {countdownNum === 0 ? '¡YA!' : countdownNum}
+              {countdownNum}
             </div>
           ) : (
             <div className="font-mono text-5xl font-extrabold tracking-tight text-white sm:text-6xl">
@@ -268,32 +227,32 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
         <div className="text-xs font-semibold text-yerba-suave/80">
           {gameState.timer_status === 'IDLE' &&
             'Esperando a que Nacho o Anita inicien la cuenta regresiva.'}
-          {gameState.timer_status === 'COUNTDOWN' &&
-            '¡Preparados! En el "¡YA!" arranca a tomar...'}
           {gameState.timer_status === 'RUNNING' &&
+            countdownNum !== null &&
+            '¡Preparados! Arranca al llegar a 0...'}
+          {gameState.timer_status === 'RUNNING' &&
+            countdownNum === null &&
             '⏱️ ¡Tomando! Se frena al escuchar el ruido final de la bombilla.'}
           {gameState.timer_status === 'STOPPED' &&
             `🏁 Tiempo oficial registrado: ${formatSeconds(gameState.timer_final_ms)}`}
         </div>
 
         {/* Botón gigante de frenado / reinicio cuando Admin está desbloqueado */}
-        {isAdminUnlocked &&
-          (gameState.timer_status === 'RUNNING' ||
-            gameState.timer_status === 'COUNTDOWN') && (
-            <button
-              type="button"
-              disabled={gameState.timer_status !== 'RUNNING'}
-              onClick={handleStopTimer}
-              className="btn-tactile mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-red-600 px-5 py-4 text-base font-extrabold text-white shadow-stamp hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Square className="h-5 w-5 fill-current" />
-              <span>
-                {gameState.timer_status === 'RUNNING'
-                  ? '¡RUIDO DE MATE! (Frenar)'
-                  : 'Esperando el ¡YA!...'}
-              </span>
-            </button>
-          )}
+        {isAdminUnlocked && gameState.timer_status === 'RUNNING' && (
+          <button
+            type="button"
+            disabled={countdownNum !== null}
+            onClick={handleStopTimer}
+            className="btn-tactile mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-red-600 px-5 py-4 text-base font-extrabold text-white shadow-stamp hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Square className="h-5 w-5 fill-current" />
+            <span>
+              {countdownNum !== null
+                ? 'Preparados...'
+                : '⏹ ¡RUIDO DE MATE! (Frenar)'}
+            </span>
+          </button>
+        )}
 
         {isAdminUnlocked && gameState.timer_status !== 'IDLE' && (
           <button
@@ -380,8 +339,7 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
                     const isWinner = match.winner_id === player.id;
                     const isRunningNow =
                       gameState.timer_player_id === player.id &&
-                      (gameState.timer_status === 'COUNTDOWN' ||
-                        gameState.timer_status === 'RUNNING');
+                      gameState.timer_status === 'RUNNING';
 
                     return (
                       <div
@@ -419,10 +377,7 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
                             <button
                               type="button"
                               onClick={() => handleStartCountdown(match.id, player.id)}
-                              disabled={
-                                gameState.timer_status === 'COUNTDOWN' ||
-                                gameState.timer_status === 'RUNNING'
-                              }
+                              disabled={gameState.timer_status === 'RUNNING'}
                               className="btn-tactile flex w-full items-center justify-center gap-1 rounded-xl bg-yerba px-2 py-1.5 text-[11px] font-bold text-white hover:bg-yerba-hoja disabled:opacity-50"
                             >
                               <Play className="h-3 w-3" />

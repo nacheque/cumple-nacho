@@ -80,33 +80,18 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
       return;
     }
 
-    if (gameState.timer_status === 'COUNTDOWN') {
-      setAdminLiveMs(0);
-      const startedMs = gameState.timer_started_at
-        ? new Date(gameState.timer_started_at).getTime()
-        : Date.now();
+    if (gameState.timer_status === 'RUNNING' && gameState.timer_started_at) {
+      const startMs = new Date(gameState.timer_started_at).getTime();
 
       const tick = () => {
-        const elapsed = Math.max(0, Date.now() - startedMs);
-        if (elapsed < 900) setAdminCountdownNum(3);
-        else if (elapsed < 1800) setAdminCountdownNum(2);
-        else if (elapsed < 2700) setAdminCountdownNum(1);
-        else setAdminCountdownNum(0);
-      };
-
-      tick();
-      const interval = window.setInterval(tick, 50);
-      return () => window.clearInterval(interval);
-    }
-
-    if (gameState.timer_status === 'RUNNING') {
-      setAdminCountdownNum(null);
-      const startMs = gameState.timer_started_at
-        ? new Date(gameState.timer_started_at).getTime()
-        : Date.now();
-
-      const tick = () => {
-        setAdminLiveMs(Math.max(0, Date.now() - startMs));
+        const diffMs = Date.now() - startMs;
+        if (diffMs < 0) {
+          setAdminCountdownNum(Math.ceil(Math.abs(diffMs) / 1000));
+          setAdminLiveMs(0);
+        } else {
+          setAdminCountdownNum(null);
+          setAdminLiveMs(diffMs);
+        }
       };
 
       tick();
@@ -413,8 +398,8 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
         .update({
           active_match_id: matchId,
           timer_player_id: playerId,
-          timer_status: 'COUNTDOWN',
-          timer_started_at: new Date().toISOString(),
+          timer_status: 'RUNNING',
+          timer_started_at: new Date(Date.now() + 3000).toISOString(),
           timer_final_ms: null,
           updated_at: new Date().toISOString(),
         })
@@ -428,6 +413,11 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
         return false;
       }
 
+      const diffMs = Date.now() - new Date(gameState.timer_started_at).getTime();
+      if (diffMs < 0) {
+        return false;
+      }
+
       const targetMatch =
         currentRoundMatches.find((m) => m.id === gameState.active_match_id) ||
         currentRoundMatches.find(
@@ -437,10 +427,7 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
         );
       if (!targetMatch || !gameState.timer_player_id) return false;
 
-      const elapsedMs = Math.max(
-        100,
-        Math.round(Date.now() - new Date(gameState.timer_started_at).getTime())
-      );
+      const elapsedMs = Math.max(100, Math.round(diffMs));
 
       const isP1 = targetMatch.player1_id === gameState.timer_player_id;
       const updateMatchPayload = isP1
@@ -831,12 +818,10 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                       </div>
 
                       <div className="py-1">
-                        {gameState.timer_status === 'COUNTDOWN' &&
+                        {gameState.timer_status === 'RUNNING' &&
                         adminCountdownNum !== null ? (
                           <div className="font-display text-3xl font-extrabold text-bombilla">
-                            {adminCountdownNum === 0
-                              ? '¡YA!'
-                              : `Preparados: ${adminCountdownNum}...`}
+                            {`Preparados: ${adminCountdownNum}...`}
                           </div>
                         ) : (
                           <div className="font-mono text-4xl font-extrabold tracking-tight text-white">
@@ -847,19 +832,18 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                       </div>
 
                       <div className="space-y-2">
-                        {(gameState.timer_status === 'COUNTDOWN' ||
-                          gameState.timer_status === 'RUNNING') && (
+                        {gameState.timer_status === 'RUNNING' && (
                           <button
                             type="button"
-                            disabled={busy || gameState.timer_status !== 'RUNNING'}
+                            disabled={busy || adminCountdownNum !== null}
                             onClick={handleStopSpeedTimer}
                             className="btn-tactile flex w-full items-center justify-center gap-2 rounded-2xl bg-red-600 px-4 py-3.5 text-sm font-extrabold text-white shadow-stamp hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <Square className="h-4 w-4 fill-current" />
                             <span>
-                              {gameState.timer_status === 'RUNNING'
-                                ? '⏹ ¡RUIDO DE MATE! (Frenar)'
-                                : 'Esperando el ¡YA!...'}
+                              {adminCountdownNum !== null
+                                ? 'Preparados...'
+                                : '⏹ ¡RUIDO DE MATE! (Frenar)'}
                             </span>
                           </button>
                         )}
@@ -936,7 +920,6 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                                     type="button"
                                     disabled={
                                       busy ||
-                                      gameState.timer_status === 'COUNTDOWN' ||
                                       gameState.timer_status === 'RUNNING'
                                     }
                                     onClick={() =>
