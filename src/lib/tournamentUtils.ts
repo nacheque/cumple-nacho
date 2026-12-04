@@ -23,6 +23,60 @@ export function sortPlayersByRanking(players: Player[]): Player[] {
   });
 }
 
+export function sortPlayersByLeaguePoints(players: Player[]): Player[] {
+  return [...players].sort((a, b) => {
+    const aPoints = a.points ?? 0;
+    const bPoints = b.points ?? 0;
+    if (bPoints !== aPoints) {
+      return bPoints - aPoints;
+    }
+
+    if (b.quiz_score !== a.quiz_score) {
+      return b.quiz_score - a.quiz_score;
+    }
+
+    const aTime = a.quiz_time_ms ?? Number.MAX_SAFE_INTEGER;
+    const bTime = b.quiz_time_ms ?? Number.MAX_SAFE_INTEGER;
+    if (aTime !== bTime) {
+      return aTime - bTime;
+    }
+
+    return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+  });
+}
+
+export function buildLeaguePollMatch(
+  round: 'ROUND_MONTANA' | 'ROUND_SONORIDAD'
+): DraftMatch {
+  return {
+    round,
+    match_order: 1,
+    player1_id: null,
+    player2_id: null,
+    player3_id: null,
+    participant_ids: [],
+    is_bye: false,
+    is_poll: true,
+    winner_id: null,
+    status: 'ACTIVE',
+  };
+}
+
+export function buildLeagueSpeedMatches(orderedPlayers: Player[]): DraftMatch[] {
+  return orderedPlayers.map((player, index) => ({
+    round: 'ROUND_VELOCIDAD',
+    match_order: index + 1,
+    player1_id: player.id,
+    player2_id: null,
+    player3_id: null,
+    participant_ids: [player.id],
+    is_bye: false,
+    is_poll: false,
+    winner_id: null,
+    status: 'PENDING',
+  }));
+}
+
 export function formatSeconds(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || Number.isNaN(ms)) return '--';
   return `${(ms / 1000).toFixed(2)}s`;

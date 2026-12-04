@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Crown,
-  Flame,
   Play,
   RotateCcw,
   Square,
@@ -42,26 +41,29 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
     [players]
   );
 
-  const roundMatches = useMemo(
+  const speedEntries = useMemo(
     () =>
       matches
-        .filter((m) => m.round === 'ROUND_VELOCIDAD' && !m.is_poll)
+        .filter(
+          (m) => m.round === 'ROUND_VELOCIDAD' && !m.is_poll && m.player1_id
+        )
         .sort((a, b) => a.match_order - b.match_order),
     [matches]
   );
 
-  const activeMatch = useMemo(() => {
-    if (gameState.active_match_id) {
-      const found = roundMatches.find((m) => m.id === gameState.active_match_id);
-      if (found) return found;
+  const activeEntry = useMemo(() => {
+    if (gameState.timer_player_id) {
+      const byRunner = speedEntries.find(
+        (m) => m.player1_id === gameState.timer_player_id
+      );
+      if (byRunner) return byRunner;
     }
-    return (
-      roundMatches.find((m) => m.status === 'ACTIVE') ||
-      roundMatches.find((m) => !m.is_bye && m.status !== 'COMPLETED') ||
-      roundMatches[0] ||
-      null
-    );
-  }, [gameState.active_match_id, roundMatches]);
+    if (gameState.active_match_id) {
+      const byId = speedEntries.find((m) => m.id === gameState.active_match_id);
+      if (byId) return byId;
+    }
+    return speedEntries[0] || null;
+  }, [gameState.timer_player_id, gameState.active_match_id, speedEntries]);
 
   // Sincronizar cuenta regresiva (diffMs < 0) y cronómetro en vivo (diffMs >= 0) desde timer_started_at
   useEffect(() => {
@@ -147,7 +149,7 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
     if (
       gameState.timer_status !== 'RUNNING' ||
       !gameState.timer_started_at ||
-      !activeMatch ||
+      !activeEntry ||
       !gameState.timer_player_id
     ) {
       return;
@@ -157,13 +159,11 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
 
     const elapsedMs = Math.max(100, Math.round(diffMs));
 
-    const isP1 = activeMatch.player1_id === gameState.timer_player_id;
-    const updateMatchPayload = isP1
-      ? { player1_time_ms: elapsedMs }
-      : { player2_time_ms: elapsedMs };
-
     await Promise.all([
-      supabase.from('matches').update(updateMatchPayload).eq('id', activeMatch.id),
+      supabase
+        .from('matches')
+        .update({ player1_time_ms: elapsedMs, status: 'COMPLETED' })
+        .eq('id', activeEntry.id),
       supabase
         .from('game_state')
         .update({
@@ -188,22 +188,11 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
       .eq('id', 1);
   };
 
-  const handleTogglePenalty = async (match: Match, slot: 1 | 2) => {
-    const currentPenalty =
-      slot === 1 ? match.player1_penalty_ms : match.player2_penalty_ms;
-    const nextPenalty = currentPenalty > 0 ? 0 : 5000;
-    const payload =
-      slot === 1
-        ? { player1_penalty_ms: nextPenalty }
-        : { player2_penalty_ms: nextPenalty };
-
-    await supabase.from('matches').update(payload).eq('id', match.id);
-  };
-
-  const handleConfirmWinner = async (match: Match, winnerId: string) => {
+  const handleTogglePenalty = async (match: Match) => {
+    const nextPenalty = match.player1_penalty_ms > 0 ? 0 : 5000;
     await supabase
       .from('matches')
-      .update({ winner_id: winnerId, status: 'COMPLETED' })
+      .update({ player1_penalty_ms: nextPenalty })
       .eq('id', match.id);
   };
 
@@ -219,7 +208,7 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
           Tomando el Mate al Palo
         </h2>
         <p className="mt-1 text-sm text-calabaza">
-          Cada competidor toma su mate a pura velocidad hasta que suena la bombilla. Si queda agua en el fondo: <strong>+5s de penalización</strong>.
+          Todos pasan por el cronómetro oficial hasta que suena la bombilla. Si queda agua en el fondo: <strong>+5s de penalización</strong>. Suman puntos los mejores tiempos (1° +100, 2° +70, 3° +50, resto +25 pts).
         </p>
       </div>
 
@@ -290,157 +279,109 @@ export const VelocidadView: React.FC<VelocidadViewProps> = ({
         )}
       </div>
 
-      {/* Duelos de Velocidad */}
-      {roundMatches.length === 0 ? (
+      {/* Cola de Todos los Jugadores */}
+      {speedEntries.length === 0 ? (
         <div className="rounded-3xl border-2 border-cuero bg-white p-6 text-center text-sm text-calabaza">
-          Esperando los cruces de velocidad...
+          Esperando la lista de turnos de velocidad...
         </div>
       ) : (
-        <div className="space-y-4">
-          {roundMatches.map((match) => {
-            const p1 = match.player1_id ? playerMap.get(match.player1_id) : undefined;
-            const p2 = match.player2_id ? playerMap.get(match.player2_id) : undefined;
-            const isSpotlight = activeMatch?.id === match.id;
+        <div className="space-y-3">
+          {speedEntries.map((entry) => {
+            const player = entry.player1_id
+              ? playerMap.get(entry.player1_id)
+              : undefined;
+            if (!player) return null;
 
-            if (match.is_bye && p1) {
-              return (
-                <div
-                  key={match.id}
-                  className="rounded-2xl border border-bombilla/60 bg-bombilla-claro/60 p-4 flex items-center justify-between"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="text-xl">{p1.avatar}</span>
-                    <div>
-                      <p className="text-sm font-bold text-tinta">{p1.alias}</p>
-                      <p className="text-xs text-calabaza">
-                        Pase libre (Bye) — Clasifica directo
-                      </p>
-                    </div>
-                  </div>
-                  <span className="rounded-full bg-bombilla px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-white">
-                    Clasificado
-                  </span>
-                </div>
-              );
-            }
-
-            const t1 = getEffectiveSpeedTimeMs(
-              match.player1_time_ms,
-              match.player1_penalty_ms
+            const effectiveMs = getEffectiveSpeedTimeMs(
+              entry.player1_time_ms,
+              entry.player1_penalty_ms
             );
-            const t2 = getEffectiveSpeedTimeMs(
-              match.player2_time_ms,
-              match.player2_penalty_ms
-            );
+            const isRunningNow =
+              gameState.timer_player_id === player.id &&
+              gameState.timer_status === 'RUNNING';
+            const isRoundWinner = entry.winner_id === player.id;
+            const isMe = player.id === currentPlayer.id;
 
             return (
               <div
-                key={match.id}
-                className={`rounded-3xl border-2 bg-white p-4 shadow-card ${
-                  isSpotlight ? 'border-yerba ring-2 ring-yerba/20' : 'border-cuero'
+                key={entry.id}
+                className={`rounded-3xl border-2 bg-white p-4 shadow-card transition ${
+                  isRunningNow
+                    ? 'border-yerba bg-yerba-suave/50 ring-2 ring-yerba/25'
+                    : isRoundWinner
+                      ? 'border-bombilla bg-bombilla-claro/50'
+                      : 'border-cuero'
                 }`}
               >
-                <div className="mb-3 flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-pergamino px-2.5 py-0.5 text-[11px] font-extrabold uppercase text-calabaza border border-cuero">
-                    <Flame className="h-3 w-3 text-bombilla" />
-                    Duelo #{match.match_order}
-                    {isSpotlight ? ' • En Mesa' : ''}
-                  </span>
-                  {match.winner_id && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-bombilla-claro px-2.5 py-0.5 text-[11px] font-extrabold text-calabaza border border-bombilla">
-                      <Crown className="h-3 w-3 text-bombilla" />
-                      Ganó {playerMap.get(match.winner_id)?.alias}
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-cuero bg-pergamino text-xs font-extrabold text-calabaza">
+                      {entry.match_order}
                     </span>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  {[
-                    { player: p1, slot: 1 as const, baseMs: match.player1_time_ms, penaltyMs: match.player1_penalty_ms, totalMs: t1 },
-                    { player: p2, slot: 2 as const, baseMs: match.player2_time_ms, penaltyMs: match.player2_penalty_ms, totalMs: t2 },
-                  ].map(({ player, slot, baseMs, penaltyMs, totalMs }) => {
-                    if (!player) return null;
-                    const isWinner = match.winner_id === player.id;
-                    const isRunningNow =
-                      gameState.timer_player_id === player.id &&
-                      gameState.timer_status === 'RUNNING';
-
-                    return (
-                      <div
-                        key={player.id}
-                        className={`rounded-2xl border-2 p-3 text-center ${
-                          isWinner
-                            ? 'border-bombilla bg-bombilla-claro/80'
-                            : isRunningNow
-                              ? 'border-yerba bg-yerba-suave animate-pulse-soft'
-                              : 'border-cuero bg-pergamino/40'
-                        }`}
-                      >
-                        <div className="text-3xl">{player.avatar}</div>
-                        <p className="mt-1 truncate text-sm font-extrabold text-tinta">
-                          {player.alias}
-                          {player.id === currentPlayer.id ? ' (Vos)' : ''}
-                        </p>
-
-                        <div className="mt-2 rounded-xl bg-white px-2 py-2 border border-cuero/70">
-                          <p className="text-[10px] font-bold uppercase text-calabaza">
-                            Tiempo Final
-                          </p>
-                          <p className="font-mono text-xl font-extrabold text-tinta">
-                            {formatSeconds(totalMs)}
-                          </p>
-                          {penaltyMs > 0 && (
-                            <p className="mt-0.5 inline-flex items-center gap-0.5 rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
-                              <AlertTriangle className="h-2.5 w-2.5" /> +5s agua
-                            </p>
-                          )}
-                        </div>
-
-                        {isAdminUnlocked && (
-                          <div className="mt-2.5 space-y-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleStartCountdown(match.id, player.id)}
-                              disabled={gameState.timer_status === 'RUNNING'}
-                              className="btn-tactile flex w-full items-center justify-center gap-1 rounded-xl bg-yerba px-2 py-1.5 text-[11px] font-bold text-white hover:bg-yerba-hoja disabled:opacity-50"
-                            >
-                              <Play className="h-3 w-3" />
-                              <span>Cuenta Regresiva</span>
-                            </button>
-
-                            {baseMs !== null && (
-                              <button
-                                type="button"
-                                onClick={() => handleTogglePenalty(match, slot)}
-                                className={`w-full rounded-xl border px-2 py-1 text-[10px] font-bold ${
-                                  penaltyMs > 0
-                                    ? 'border-red-300 bg-red-50 text-red-700'
-                                    : 'border-cuero bg-white text-calabaza hover:border-bombilla'
-                                }`}
-                              >
-                                {penaltyMs > 0
-                                  ? 'Quitar +5s Penaliz.'
-                                  : '+5s Penalización'}
-                              </button>
-                            )}
-
-                            <button
-                              type="button"
-                              onClick={() => handleConfirmWinner(match, player.id)}
-                              className={`w-full rounded-xl px-2 py-1 text-[10px] font-extrabold ${
-                                isWinner
-                                  ? 'bg-bombilla text-white'
-                                  : 'border border-bombilla text-calabaza hover:bg-bombilla-claro'
-                              }`}
-                            >
-                              {isWinner ? '✓ Ganador' : 'Marcar Ganador'}
-                            </button>
-                          </div>
+                    <span className="text-2xl leading-none">{player.avatar}</span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-extrabold text-tinta">
+                        {player.alias}
+                        {isMe && (
+                          <span className="ml-1.5 text-[10px] font-extrabold uppercase text-yerba">
+                            (Vos)
+                          </span>
+                        )}
+                      </p>
+                      <div className="flex items-center gap-1.5">
+                        {isRoundWinner && (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-calabaza">
+                            <Crown className="h-3 w-3 text-bombilla" /> 1° Velocidad
+                          </span>
+                        )}
+                        {entry.player1_penalty_ms > 0 && (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">
+                            <AlertTriangle className="h-2.5 w-2.5" /> +5s agua
+                          </span>
                         )}
                       </div>
-                    );
-                  })}
+                    </div>
+                  </div>
+
+                  <div className="shrink-0 rounded-2xl border border-cuero/80 bg-pergamino/60 px-3 py-1.5 text-right">
+                    <p className="text-[10px] font-bold uppercase text-calabaza">
+                      Tiempo
+                    </p>
+                    <p className="font-mono text-lg font-extrabold text-tinta">
+                      {formatSeconds(effectiveMs)}
+                    </p>
+                  </div>
                 </div>
+
+                {isAdminUnlocked && (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleStartCountdown(entry.id, player.id)}
+                      disabled={gameState.timer_status === 'RUNNING'}
+                      className="btn-tactile flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-yerba px-3 py-2 text-xs font-bold text-white hover:bg-yerba-hoja disabled:opacity-50"
+                    >
+                      <Play className="h-3.5 w-3.5" />
+                      <span>Cuenta Regresiva</span>
+                    </button>
+
+                    {entry.player1_time_ms !== null && (
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePenalty(entry)}
+                        className={`rounded-xl border px-3 py-2 text-xs font-bold ${
+                          entry.player1_penalty_ms > 0
+                            ? 'border-red-300 bg-red-50 text-red-700'
+                            : 'border-cuero bg-white text-calabaza hover:border-bombilla'
+                        }`}
+                      >
+                        {entry.player1_penalty_ms > 0
+                          ? 'Quitar +5s Penaliz.'
+                          : '+5s Penalización'}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}

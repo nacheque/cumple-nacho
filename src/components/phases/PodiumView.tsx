@@ -16,6 +16,7 @@ import {
   formatSeconds,
   getEffectiveSpeedTimeMs,
   getMatchParticipantIds,
+  sortPlayersByLeaguePoints,
   sortPlayersByRanking,
 } from '../../lib/tournamentUtils';
 import { GameState, Match, Player } from '../../types/tournament';
@@ -97,7 +98,12 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
     [players]
   );
 
-  const ranked = useMemo(() => sortPlayersByRanking(players), [players]);
+  const rankedQuiz = useMemo(() => sortPlayersByRanking(players), [players]);
+  const rankedLeague = useMemo(
+    () => sortPlayersByLeaguePoints(players),
+    [players]
+  );
+  const topThreeLeague = rankedLeague.slice(0, 3);
 
   const finalMatch = useMemo(
     () => matches.find((m) => m.round === 'ROUND_FINAL' && !m.is_poll),
@@ -106,10 +112,17 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
 
   const champion = useMemo(() => {
     const id = gameState.champion_id || finalMatch?.winner_id;
-    return id ? playerMap.get(id) : ranked[0];
-  }, [gameState.champion_id, finalMatch, playerMap, ranked]);
+    return id ? playerMap.get(id) : rankedLeague[0];
+  }, [gameState.champion_id, finalMatch, playerMap, rankedLeague]);
 
   const getStageWinnersText = (round: Match['round']): string => {
+    if (round === 'ROUND_MONTANA' || round === 'ROUND_SONORIDAD') {
+      const poll = matches.find((m) => m.round === round && m.is_poll);
+      if (!poll) return 'Etapa sin disputar';
+      const winner = poll.winner_id ? playerMap.get(poll.winner_id) : undefined;
+      return winner ? `${winner.avatar} ${winner.alias}` : 'Sin definir';
+    }
+
     const roundMatches = matches.filter((m) => m.round === round && !m.is_poll);
     if (roundMatches.length === 0) return 'Etapa sin disputar';
 
@@ -167,8 +180,8 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
     {
       title: '1° Trivia Matera',
       icon: Sparkles,
-      winner: ranked[0]
-        ? `${ranked[0].avatar} ${ranked[0].alias} (${ranked[0].quiz_score}/11 en ${formatSeconds(ranked[0].quiz_time_ms)})`
+      winner: rankedQuiz[0]
+        ? `${rankedQuiz[0].avatar} ${rankedQuiz[0].alias} (${rankedQuiz[0].quiz_score}/11 en ${formatSeconds(rankedQuiz[0].quiz_time_ms)})`
         : 'Sin definir',
     },
     {
@@ -244,6 +257,65 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
             🧉 ¡Aplauso general para todos los cebadores del Cumple de Nacho!
           </div>
         </div>
+
+        {/* Podio Top 3 de Puntos de la Liga */}
+        {topThreeLeague.length > 0 && (
+          <div className="rounded-3xl border-2 border-cuero bg-white p-5 text-center shadow-card">
+            <h3 className="font-display text-lg font-bold text-tinta">
+              Podio Top 3 de la Liga
+            </h3>
+            <p className="mt-0.5 text-xs text-calabaza">
+              Mejores puntajes acumulados durante todo el torneo
+            </p>
+
+            <div className="mt-4 grid grid-cols-3 items-end gap-2">
+              <div className="order-1 rounded-2xl border border-cuero bg-pergamino/70 p-2.5">
+                {topThreeLeague[1] ? (
+                  <>
+                    <div className="text-xs font-extrabold text-calabaza">🥈 2°</div>
+                    <div className="mt-1 text-2xl">{topThreeLeague[1].avatar}</div>
+                    <p className="mt-0.5 truncate text-xs font-bold text-tinta">
+                      {topThreeLeague[1].alias}
+                    </p>
+                    <p className="text-xs font-extrabold text-yerba">
+                      {topThreeLeague[1].points ?? 0} pts
+                    </p>
+                  </>
+                ) : (
+                  <div className="py-4 text-xs text-cuero">—</div>
+                )}
+              </div>
+
+              <div className="order-2 rounded-2xl border-2 border-bombilla bg-bombilla-claro p-3 shadow-sm">
+                <div className="text-xs font-extrabold text-calabaza">🥇 1°</div>
+                <div className="mt-1 text-3xl">{topThreeLeague[0].avatar}</div>
+                <p className="mt-0.5 truncate text-sm font-extrabold text-tinta">
+                  {topThreeLeague[0].alias}
+                </p>
+                <p className="text-sm font-extrabold text-yerba">
+                  {topThreeLeague[0].points ?? 0} pts
+                </p>
+              </div>
+
+              <div className="order-3 rounded-2xl border border-cuero bg-pergamino/70 p-2.5">
+                {topThreeLeague[2] ? (
+                  <>
+                    <div className="text-xs font-extrabold text-calabaza">🥉 3°</div>
+                    <div className="mt-1 text-2xl">{topThreeLeague[2].avatar}</div>
+                    <p className="mt-0.5 truncate text-xs font-bold text-tinta">
+                      {topThreeLeague[2].alias}
+                    </p>
+                    <p className="text-xs font-extrabold text-yerba">
+                      {topThreeLeague[2].points ?? 0} pts
+                    </p>
+                  </>
+                ) : (
+                  <div className="py-4 text-xs text-cuero">—</div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Cuadro de honor por etapa */}
         <div className="rounded-3xl border-2 border-cuero bg-white p-5 shadow-card">

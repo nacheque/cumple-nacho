@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS public.players (
   quiz_finished_at timestamptz,
   quiz_time_ms integer CHECK (quiz_time_ms IS NULL OR quiz_time_ms >= 0),
   quiz_score integer NOT NULL DEFAULT 0 CHECK (quiz_score >= 0 AND quiz_score <= 11),
+  points integer NOT NULL DEFAULT 0 CHECK (points >= 0),
   is_eliminated boolean NOT NULL DEFAULT false,
   created_at timestamptz NOT NULL DEFAULT now()
 );

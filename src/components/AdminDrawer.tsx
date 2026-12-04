@@ -19,13 +19,14 @@ import {
 import { ADMIN_PIN, PHASE_STEPS } from '../data/quizQuestions';
 import { supabase } from '../lib/supabase';
 import {
-  buildSeededMatchups,
+  buildLeaguePollMatch,
+  buildLeagueSpeedMatches,
   buildSensorialDuplas,
+  DraftMatch,
   formatSeconds,
   getEffectiveSpeedTimeMs,
   getMatchParticipantIds,
-  getRoundWinners,
-  sortPlayersByRanking,
+  sortPlayersByLeaguePoints,
 } from '../lib/tournamentUtils';
 import { GameState, Match, MatchRound, Phase, Player, Vote } from '../types/tournament';
 
@@ -56,13 +57,107 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
   const [pinError, setPinError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [repescaPlayerId, setRepescaPlayerId] = useState<string>('');
   const [confirmResetMode, setConfirmResetMode] = useState<
     null | 'keep_players' | 'wipe_all'
   >(null);
   const [adminCountdownNum, setAdminCountdownNum] = useState<number | null>(null);
   const [adminLiveMs, setAdminLiveMs] = useState<number>(0);
 
+  // Selecciones manuales/ajustables de Top 3 para Montaña/Sonoridad y Top 2 duplas para Sensorial
+  const [top1Id, setTop1Id] = useState<string>('');
+  const [top2Id, setTop2Id] = useState<string>('');
+  const [top3Id, setTop3Id] = useState<string>('');
+  const [dupla1Id, setDupla1Id] = useState<string>('');
+  const [dupla2Id, setDupla2Id] = useState<string>('');
+
+  const leaguePlayers = useMemo(
+    () => sortPlayersByLeaguePoints(players),
+    [players]
+  );
+  const playerMap = useMemo(
+    () => new Map(players.map((p) => [p.id, p])),
+    [players]
+  );
+
+  const finishedQuizCount = useMemo(
+    () => players.filter((p) => Boolean(p.quiz_finished_at)).length,
+    [players]
+  );
+
+  const currentRoundPoll = useMemo(() => {
+    if (
+      gameState.phase !== 'ROUND_MONTANA' &&
+      gameState.phase !== 'ROUND_SONORIDAD'
+    ) {
+      return null;
+    }
+    return (
+      matches.find((m) => m.round === gameState.phase && m.is_poll) || null
+    );
+  }, [matches, gameState.phase]);
+
+  const votingRanking = useMemo(() => {
+    const pollVotes = currentRoundPoll
+      ? votes.filter((v) => v.match_id === currentRoundPoll.id)
+      : [];
+    return [...leaguePlayers]
+      .map((p) => ({
+        player: p,
+        votesCount: pollVotes.filter((v) => v.voted_for_id === p.id).length,
+      }))
+      .sort((a, b) => b.votesCount - a.votesCount);
+  }, [leaguePlayers, currentRoundPoll, votes]);
+
+  const speedEntries = useMemo(
+    () =>
+      matches
+        .filter(
+          (m) => m.round === 'ROUND_VELOCIDAD' && !m.is_poll && m.player1_id
+        )
+        .sort((a, b) => a.match_order - b.match_order),
+    [matches]
+  );
+
+  const sensorialPollMatch = useMemo(
+    () => matches.find((m) => m.round === 'ROUND_SENSORIAL' && m.is_poll) || null,
+    [matches]
+  );
+
+  const sensorialDuplasSorted = useMemo(() => {
+    const duplas = matches
+      .filter((m) => m.round === 'ROUND_SENSORIAL' && !m.is_poll)
+      .sort((a, b) => a.match_order - b.match_order);
+    const pollVotes = sensorialPollMatch
+      ? votes.filter((v) => v.match_id === sensorialPollMatch.id)
+      : [];
+    return duplas
+      .map((d) => ({
+        dupla: d,
+        votesCount: pollVotes.filter((v) => v.voted_for_id === d.id).length,
+      }))
+      .sort((a, b) => b.votesCount - a.votesCount);
+  }, [matches, sensorialPollMatch, votes]);
+
+  // Pre-poblar Top 3 de votación al cambiar de fase o llegar votos (si no fue elegido manualmente)
+  useEffect(() => {
+    if (
+      gameState.phase === 'ROUND_MONTANA' ||
+      gameState.phase === 'ROUND_SONORIDAD'
+    ) {
+      setTop1Id(votingRanking[0]?.player.id ?? '');
+      setTop2Id(votingRanking[1]?.player.id ?? '');
+      setTop3Id(votingRanking[2]?.player.id ?? '');
+    }
+  }, [gameState.phase, votingRanking]);
+
+  useEffect(() => {
+    if (gameState.phase === 'ROUND_SENSORIAL') {
+      setDupla1Id(sensorialDuplasSorted[0]?.dupla.id ?? '');
+      setDupla2Id(sensorialDuplasSorted[1]?.dupla.id ?? '');
+    }
+  }, [gameState.phase, sensorialDuplasSorted]);
+
+  // Reloj en vivo dentro del AdminDrawer en ROUND_VELOCIDAD
   useEffect(() => {
     if (!isOpen || !isUnlocked || gameState.phase !== 'ROUND_VELOCIDAD') {
       return;
@@ -106,45 +201,6 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
     gameState.timer_started_at,
     gameState.timer_final_ms,
   ]);
-
-  const rankedPlayers = useMemo(() => sortPlayersByRanking(players), [players]);
-  const playerMap = useMemo(
-    () => new Map(players.map((p) => [p.id, p])),
-    [players]
-  );
-
-  const finishedQuizCount = useMemo(
-    () => players.filter((p) => Boolean(p.quiz_finished_at)).length,
-    [players]
-  );
-
-  const currentRoundMatches = useMemo(() => {
-    const r = gameState.phase as MatchRound;
-    return matches
-      .filter((m) => m.round === r && !m.is_poll)
-      .sort((a, b) => a.match_order - b.match_order);
-  }, [matches, gameState.phase]);
-
-  const pendingWinnersCount = useMemo(
-    () => currentRoundMatches.filter((m) => !m.is_bye && !m.winner_id).length,
-    [currentRoundMatches]
-  );
-
-  const sensorialPollMatch = useMemo(
-    () => matches.find((m) => m.round === 'ROUND_SENSORIAL' && m.is_poll) || null,
-    [matches]
-  );
-
-  // Candidatos para Sensorial (ganadores de Velocidad) y posibles comodines
-  const velocidadWinners = useMemo(
-    () => getRoundWinners(matches, 'ROUND_VELOCIDAD', rankedPlayers),
-    [matches, rankedPlayers]
-  );
-
-  const eliminatedForRepesca = useMemo(() => {
-    const winnerSet = new Set(velocidadWinners.map((p) => p.id));
-    return rankedPlayers.filter((p) => !winnerSet.has(p.id));
-  }, [rankedPlayers, velocidadWinners]);
 
   if (!isOpen) return null;
 
@@ -197,7 +253,7 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
 
   const replaceRoundMatches = async (
     round: MatchRound,
-    drafts: ReturnType<typeof buildSeededMatchups>
+    drafts: DraftMatch[]
   ): Promise<{ cancelled: boolean; firstId: string | null }> => {
     const existingRoundMatchIds = new Set(
       matches.filter((m) => m.round === round).map((m) => m.id)
@@ -210,7 +266,7 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
       const confirmed = window.confirm(
         `Ya hay ${existingVotesCount} ${
           existingVotesCount === 1 ? 'voto registrado' : 'votos registrados'
-        } en esta ronda. Si regenerás los cruces se borrarán esos votos. ¿Querés continuar?`
+        } en esta ronda. Si regenerás la ronda se borrarán esos votos. ¿Querés continuar?`
       );
       if (!confirmed) {
         return { cancelled: true, firstId: null };
@@ -234,103 +290,84 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
 
     const inserted = (data || []) as Match[];
     const firstActive =
-      inserted.find((m) => !m.is_bye && !m.is_poll) ||
-      inserted.find((m) => !m.is_poll) ||
-      null;
-
-    if (firstActive && !firstActive.is_bye) {
-      await supabase
-        .from('matches')
-        .update({ status: 'ACTIVE' })
-        .eq('id', firstActive.id);
-    }
+      inserted.find((m) => !m.is_bye && !m.is_poll) || inserted[0] || null;
 
     return { cancelled: false, firstId: firstActive?.id ?? null };
   };
 
+  const awardPointsToAllPlayers = async (
+    bonusByPlayerId: Map<string, number>,
+    defaultBonus = 25
+  ): Promise<Map<string, number>> => {
+    const updatedTotals = new Map<string, number>();
+    await Promise.all(
+      players.map(async (p) => {
+        const delta = bonusByPlayerId.get(p.id) ?? defaultBonus;
+        const nextPoints = (p.points ?? 0) + delta;
+        updatedTotals.set(p.id, nextPoints);
+        const { error } = await supabase
+          .from('players')
+          .update({ points: nextPoints })
+          .eq('id', p.id);
+        if (error) throw error;
+      })
+    );
+    return updatedTotals;
+  };
+
   const generateMontana = async () => {
-    const drafts = buildSeededMatchups(rankedPlayers, 'ROUND_MONTANA');
-    const result = await replaceRoundMatches('ROUND_MONTANA', drafts);
+    const result = await replaceRoundMatches('ROUND_MONTANA', [
+      buildLeaguePollMatch('ROUND_MONTANA'),
+    ]);
     if (result.cancelled) return false;
     await setPhase('ROUND_MONTANA', { active_match_id: result.firstId });
   };
 
   const generateSonoridad = async () => {
-    const winners = getRoundWinners(matches, 'ROUND_MONTANA', rankedPlayers);
-    const pool = winners.length > 0 ? winners : rankedPlayers;
-    const drafts = buildSeededMatchups(pool, 'ROUND_SONORIDAD');
-    const result = await replaceRoundMatches('ROUND_SONORIDAD', drafts);
+    const result = await replaceRoundMatches('ROUND_SONORIDAD', [
+      buildLeaguePollMatch('ROUND_SONORIDAD'),
+    ]);
     if (result.cancelled) return false;
     await setPhase('ROUND_SONORIDAD', { active_match_id: result.firstId });
   };
 
   const generateVelocidad = async () => {
-    const winners = getRoundWinners(matches, 'ROUND_SONORIDAD', rankedPlayers);
-    const pool = winners.length > 0 ? winners : rankedPlayers;
-    const drafts = buildSeededMatchups(pool, 'ROUND_VELOCIDAD');
+    const drafts = buildLeagueSpeedMatches(leaguePlayers);
     const result = await replaceRoundMatches('ROUND_VELOCIDAD', drafts);
     if (result.cancelled) return false;
     await setPhase('ROUND_VELOCIDAD', { active_match_id: result.firstId });
   };
 
   const generateSensorial = async () => {
-    let pool = [...velocidadWinners];
-    if (pool.length === 0) {
-      pool = [...rankedPlayers];
-    }
-    if (repescaPlayerId) {
-      const extra = playerMap.get(repescaPlayerId);
-      if (extra && !pool.some((p) => p.id === extra.id)) {
-        pool.push(extra);
-      }
-    }
-    const drafts = buildSensorialDuplas(pool);
+    const drafts = buildSensorialDuplas(leaguePlayers);
     const result = await replaceRoundMatches('ROUND_SENSORIAL', drafts);
     if (result.cancelled) return false;
-    setRepescaPlayerId('');
     await setPhase('ROUND_SENSORIAL', { active_match_id: result.firstId });
   };
 
-  const generateFinal = async () => {
-    const sensorialDuplas = matches
-      .filter((m) => m.round === 'ROUND_SENSORIAL' && !m.is_poll)
-      .sort((a, b) => a.match_order - b.match_order);
+  const generateFinal = async (updatedPointsMap?: Map<string, number>) => {
+    const playersWithLatestPoints = players.map((p) => ({
+      ...p,
+      points: updatedPointsMap?.get(p.id) ?? p.points ?? 0,
+    }));
+    const topTwo = sortPlayersByLeaguePoints(playersWithLatestPoints).slice(
+      0,
+      2
+    );
+    const finalistIds = topTwo.map((p) => p.id);
 
-    const markedWinners = sensorialDuplas.filter((d) => Boolean(d.winner_id));
-    let finalistIds: string[] = [];
-
-    if (markedWinners.length > 0) {
-      for (const d of markedWinners) {
-        finalistIds.push(...getMatchParticipantIds(d));
-      }
-    } else if (sensorialDuplas.length > 0) {
-      // Fallback: dupla más votada o primera dupla
-      const pollVotes = sensorialPollMatch
-        ? votes.filter((v) => v.match_id === sensorialPollMatch.id)
-        : [];
-      const sortedByVotes = [...sensorialDuplas].sort((a, b) => {
-        const va = pollVotes.filter((v) => v.voted_for_id === a.id).length;
-        const vb = pollVotes.filter((v) => v.voted_for_id === b.id).length;
-        return vb - va;
-      });
-      finalistIds = getMatchParticipantIds(sortedByVotes[0]);
-    } else {
-      finalistIds = rankedPlayers.slice(0, 2).map((p) => p.id);
-    }
-
-    const uniqueFinalists = Array.from(new Set(finalistIds));
-    const drafts = [
+    const drafts: DraftMatch[] = [
       {
-        round: 'ROUND_FINAL' as MatchRound,
+        round: 'ROUND_FINAL',
         match_order: 1,
-        player1_id: uniqueFinalists[0] ?? null,
-        player2_id: uniqueFinalists[1] ?? null,
-        player3_id: uniqueFinalists[2] ?? null,
-        participant_ids: uniqueFinalists,
+        player1_id: finalistIds[0] ?? null,
+        player2_id: finalistIds[1] ?? null,
+        player3_id: null,
+        participant_ids: finalistIds,
         is_bye: false,
         is_poll: false,
         winner_id: null,
-        status: 'ACTIVE' as const,
+        status: 'ACTIVE',
       },
     ];
 
@@ -342,20 +379,93 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
     });
   };
 
-  const handleGenerateMontana = () =>
-    runAction('Cruces de Montaña generados.', generateMontana);
+  const handleCloseVotingAndAdvance = (
+    round: 'ROUND_MONTANA' | 'ROUND_SONORIDAD'
+  ) =>
+    runAction('Puntos sumados y siguiente ronda lista.', async () => {
+      const bonus = new Map<string, number>();
+      if (top1Id) bonus.set(top1Id, 100);
+      if (top2Id && !bonus.has(top2Id)) bonus.set(top2Id, 70);
+      if (top3Id && !bonus.has(top3Id)) bonus.set(top3Id, 50);
 
-  const handleAdvanceToSonoridad = () =>
-    runAction('Cruces de Sonoridad generados.', generateSonoridad);
+      await awardPointsToAllPlayers(bonus, 25);
 
-  const handleAdvanceToVelocidad = () =>
-    runAction('Cruces de Velocidad generados.', generateVelocidad);
+      if (currentRoundPoll) {
+        const { error } = await supabase
+          .from('matches')
+          .update({
+            winner_id: top1Id || null,
+            status: 'COMPLETED',
+          })
+          .eq('id', currentRoundPoll.id);
+        if (error) throw error;
+      }
 
-  const handleAdvanceToSensorial = () =>
-    runAction('Duplas sensoriales sorteadas al azar.', generateSensorial);
+      if (round === 'ROUND_MONTANA') {
+        return generateSonoridad();
+      }
+      return generateVelocidad();
+    });
 
-  const handleAdvanceToFinal = () =>
-    runAction('Gran Final de Mate Invertido lista.', generateFinal);
+  const handleCloseVelocidadAndAdvance = () =>
+    runAction('Puntos de Velocidad sumados y duplas sorteadas.', async () => {
+      const sortedEntries = [...speedEntries].sort((a, b) => {
+        const ta =
+          getEffectiveSpeedTimeMs(a.player1_time_ms, a.player1_penalty_ms) ??
+          Number.MAX_SAFE_INTEGER;
+        const tb =
+          getEffectiveSpeedTimeMs(b.player1_time_ms, b.player1_penalty_ms) ??
+          Number.MAX_SAFE_INTEGER;
+        return ta - tb;
+      });
+
+      const bonus = new Map<string, number>();
+      const awards = [100, 70, 50];
+      sortedEntries.forEach((entry, idx) => {
+        if (idx < 3 && entry.player1_id) {
+          bonus.set(entry.player1_id, awards[idx]);
+        }
+      });
+
+      await awardPointsToAllPlayers(bonus, 25);
+
+      const firstEntry = sortedEntries[0];
+      if (firstEntry && firstEntry.player1_id) {
+        await supabase
+          .from('matches')
+          .update({ winner_id: firstEntry.player1_id, status: 'COMPLETED' })
+          .eq('id', firstEntry.id);
+      }
+
+      return generateSensorial();
+    });
+
+  const handleCloseSensorialAndAdvance = () =>
+    runAction('Puntos de Sensorial sumados. ¡Gran Final lista!', async () => {
+      const bonus = new Map<string, number>();
+      const d1 = sensorialDuplasSorted.find(
+        (item) => item.dupla.id === dupla1Id
+      )?.dupla;
+      const d2 = sensorialDuplasSorted.find(
+        (item) => item.dupla.id === dupla2Id
+      )?.dupla;
+
+      if (d1) {
+        getMatchParticipantIds(d1).forEach((id) => bonus.set(id, 100));
+        await supabase
+          .from('matches')
+          .update({ winner_id: d1.player1_id, status: 'COMPLETED' })
+          .eq('id', d1.id);
+      }
+      if (d2 && d2.id !== d1?.id) {
+        getMatchParticipantIds(d2).forEach((id) => {
+          if (!bonus.has(id)) bonus.set(id, 50);
+        });
+      }
+
+      const updatedPoints = await awardPointsToAllPlayers(bonus, 25);
+      return generateFinal(updatedPoints);
+    });
 
   const handleManualPhaseChange = (targetPhase: Phase, shortLabel: string) =>
     runAction(`Fase cambiada a ${shortLabel}.`, async () => {
@@ -369,7 +479,7 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
 
       if (matchRounds.includes(targetPhase as MatchRound)) {
         const round = targetPhase as MatchRound;
-        const existing = matches.filter((m) => m.round === round && !m.is_poll);
+        const existing = matches.filter((m) => m.round === round);
         if (existing.length === 0) {
           if (round === 'ROUND_MONTANA') return generateMontana();
           if (round === 'ROUND_SONORIDAD') return generateSonoridad();
@@ -378,10 +488,7 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
           if (round === 'ROUND_FINAL') return generateFinal();
         }
         const firstActive =
-          existing.find((m) => !m.is_bye && m.status !== 'COMPLETED') ||
-          existing.find((m) => !m.is_bye) ||
-          existing[0] ||
-          null;
+          existing.find((m) => !m.is_bye && !m.is_poll) || existing[0] || null;
         await setPhase(targetPhase, {
           active_match_id: firstActive?.id ?? null,
         });
@@ -414,31 +521,20 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
       }
 
       const diffMs = Date.now() - new Date(gameState.timer_started_at).getTime();
-      if (diffMs < 0) {
-        return false;
-      }
+      if (diffMs < 0) return false;
 
-      const targetMatch =
-        currentRoundMatches.find((m) => m.id === gameState.active_match_id) ||
-        currentRoundMatches.find(
-          (m) =>
-            m.player1_id === gameState.timer_player_id ||
-            m.player2_id === gameState.timer_player_id
-        );
-      if (!targetMatch || !gameState.timer_player_id) return false;
+      const targetEntry =
+        speedEntries.find((m) => m.player1_id === gameState.timer_player_id) ||
+        speedEntries.find((m) => m.id === gameState.active_match_id);
+      if (!targetEntry || !gameState.timer_player_id) return false;
 
       const elapsedMs = Math.max(100, Math.round(diffMs));
-
-      const isP1 = targetMatch.player1_id === gameState.timer_player_id;
-      const updateMatchPayload = isP1
-        ? { player1_time_ms: elapsedMs }
-        : { player2_time_ms: elapsedMs };
 
       const [matchRes, stateRes] = await Promise.all([
         supabase
           .from('matches')
-          .update(updateMatchPayload)
-          .eq('id', targetMatch.id),
+          .update({ player1_time_ms: elapsedMs, status: 'COMPLETED' })
+          .eq('id', targetEntry.id),
         supabase
           .from('game_state')
           .update({
@@ -467,44 +563,13 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
       if (error) throw error;
     });
 
-  const handleToggleSpeedPenalty = (match: Match, slot: 1 | 2) =>
+  const handleToggleSpeedPenalty = (match: Match) =>
     runAction('Penalización actualizada.', async () => {
-      const currentPenalty =
-        slot === 1 ? match.player1_penalty_ms : match.player2_penalty_ms;
-      const nextPenalty = currentPenalty > 0 ? 0 : 5000;
-      const payload =
-        slot === 1
-          ? { player1_penalty_ms: nextPenalty }
-          : { player2_penalty_ms: nextPenalty };
-
+      const nextPenalty = match.player1_penalty_ms > 0 ? 0 : 5000;
       const { error } = await supabase
         .from('matches')
-        .update(payload)
+        .update({ player1_penalty_ms: nextPenalty })
         .eq('id', match.id);
-      if (error) throw error;
-    });
-
-  const handleSpotlightMatch = (matchId: string) =>
-    runAction('Duelo puesto en mesa.', async () => {
-      await supabase
-        .from('matches')
-        .update({ status: 'ACTIVE' })
-        .eq('id', matchId);
-      await supabase
-        .from('game_state')
-        .update({
-          active_match_id: matchId,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', 1);
-    });
-
-  const handleSetWinner = (matchId: string, winnerId: string) =>
-    runAction('Ganador confirmado.', async () => {
-      const { error } = await supabase
-        .from('matches')
-        .update({ winner_id: winnerId, status: 'COMPLETED' })
-        .eq('id', matchId);
       if (error) throw error;
     });
 
@@ -537,11 +602,20 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
         ? 'Torneo y jugadores borrados desde cero.'
         : 'Torneo reiniciado manteniendo los jugadores.',
       async () => {
-        await supabase.from('votes').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-        await supabase.from('matches').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+        await supabase
+          .from('votes')
+          .delete()
+          .neq('id', '00000000-0000-0000-0000-000000000000');
+        await supabase
+          .from('matches')
+          .delete()
+          .neq('id', '00000000-0000-0000-0000-000000000000');
 
         if (mode === 'wipe_all') {
-          await supabase.from('players').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+          await supabase
+            .from('players')
+            .delete()
+            .neq('id', '00000000-0000-0000-0000-000000000000');
         } else {
           await supabase
             .from('players')
@@ -550,6 +624,7 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
               quiz_finished_at: null,
               quiz_time_ms: null,
               quiz_score: 0,
+              points: 0,
               is_eliminated: false,
             })
             .neq('id', '00000000-0000-0000-0000-000000000000');
@@ -580,7 +655,7 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                 Control de Nacho y Anita
               </h3>
               <p className="text-[11px] font-medium text-calabaza">
-                Panel de administración en tiempo real
+                Panel de administración • Formato Liga
               </p>
             </div>
           </div>
@@ -676,13 +751,13 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                       type="button"
                       disabled={busy}
                       onClick={() =>
-                        runAction('Mostrando Ranking Oficial.', () =>
+                        runAction('Mostrando Tabla de Posiciones.', () =>
                           setPhase('RANKING')
                         )
                       }
                       className="btn-tactile w-full rounded-2xl bg-yerba px-4 py-3.5 text-sm font-extrabold text-white shadow-stamp hover:bg-yerba-hoja disabled:opacity-50"
                     >
-                      Finalizar Trivia y Ver Ranking
+                      Finalizar Trivia y Ver Tabla
                     </button>
                   </div>
                 )}
@@ -691,116 +766,81 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                   <button
                     type="button"
                     disabled={busy || players.length < 2}
-                    onClick={handleGenerateMontana}
+                    onClick={() =>
+                      runAction('Votación de Montaña abierta.', generateMontana)
+                    }
                     className="btn-tactile w-full rounded-2xl bg-yerba px-4 py-3.5 text-sm font-extrabold text-white shadow-stamp hover:bg-yerba-hoja disabled:opacity-50"
                   >
-                    Generar Cruces y Pasar a Competencia de Montaña
+                    Abrir Votación: Competencia de Montaña
                   </button>
                 )}
 
                 {(gameState.phase === 'ROUND_MONTANA' ||
                   gameState.phase === 'ROUND_SONORIDAD') && (
                   <div className="space-y-3">
-                    <div className="space-y-2">
-                      {currentRoundMatches.map((m) => {
-                        const p1 = m.player1_id
-                          ? playerMap.get(m.player1_id)
-                          : undefined;
-                        const p2 = m.player2_id
-                          ? playerMap.get(m.player2_id)
-                          : undefined;
-                        const mVotes = votes.filter((v) => v.match_id === m.id);
-                        const v1 = mVotes.filter(
-                          (v) => v.voted_for_id === m.player1_id
-                        ).length;
-                        const v2 = mVotes.filter(
-                          (v) => v.voted_for_id === m.player2_id
-                        ).length;
-
-                        if (m.is_bye && p1) {
-                          return (
-                            <div
-                              key={m.id}
-                              className="rounded-xl border border-bombilla/50 bg-bombilla-claro/60 px-3 py-2 text-xs font-bold text-calabaza"
-                            >
-                              Duelo #{m.match_order}: {p1.avatar} {p1.alias} — Bye (Pasa directo)
-                            </div>
-                          );
-                        }
-
-                        return (
+                    <div className="rounded-2xl border border-cuero bg-pergamino/50 p-3 space-y-2">
+                      <p className="text-xs font-extrabold text-tinta">
+                        Votos en vivo ({votingRanking.reduce((s, r) => s + r.votesCount, 0)} totales):
+                      </p>
+                      <div className="max-h-32 space-y-1 overflow-y-auto text-xs">
+                        {votingRanking.map(({ player, votesCount }) => (
                           <div
-                            key={m.id}
-                            className="rounded-2xl border border-cuero bg-pergamino/50 p-3 space-y-2"
+                            key={player.id}
+                            className="flex items-center justify-between rounded-lg bg-white px-2.5 py-1 border border-cuero/60"
                           >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-extrabold text-tinta">
-                                Duelo #{m.match_order}: {p1?.alias} ({v1}) vs{' '}
-                                {p2?.alias} ({v2})
-                              </span>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => handleSpotlightMatch(m.id)}
-                                className={`rounded-lg px-2 py-1 text-[10px] font-extrabold ${
-                                  gameState.active_match_id === m.id
-                                    ? 'bg-yerba text-white'
-                                    : 'border border-cuero bg-white text-calabaza hover:border-yerba'
-                                }`}
-                              >
-                                {gameState.active_match_id === m.id
-                                  ? 'En Mesa'
-                                  : 'Poner en Mesa'}
-                              </button>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-2">
-                              {[p1, p2].map((cand) => {
-                                if (!cand) return null;
-                                const isWinner = m.winner_id === cand.id;
-                                return (
-                                  <button
-                                    key={cand.id}
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => handleSetWinner(m.id, cand.id)}
-                                    className={`rounded-xl px-2.5 py-2 text-xs font-bold transition ${
-                                      isWinner
-                                        ? 'bg-bombilla text-white'
-                                        : 'border border-cuero bg-white text-tinta hover:border-bombilla'
-                                    }`}
-                                  >
-                                    {isWinner ? '👑 ' : 'Gana '}
-                                    {cand.avatar} {cand.alias}
-                                  </button>
-                                );
-                              })}
-                            </div>
+                            <span className="font-bold text-tinta">
+                              {player.avatar} {player.alias}
+                            </span>
+                            <span className="font-extrabold text-yerba">
+                              {votesCount} {votesCount === 1 ? 'voto' : 'votos'}
+                            </span>
                           </div>
-                        );
-                      })}
+                        ))}
+                      </div>
                     </div>
 
-                    {pendingWinnersCount > 0 && (
-                      <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
-                        Falta confirmar el ganador en {pendingWinnersCount}{' '}
-                        {pendingWinnersCount === 1 ? 'duelo' : 'duelos'} antes de avanzar.
-                      </div>
-                    )}
+                    <div className="rounded-2xl border border-bombilla/60 bg-bombilla-claro/40 p-3 space-y-2">
+                      <p className="text-xs font-extrabold text-calabaza">
+                        Confirmar o desempatar Top 3 (resto suma +25 pts):
+                      </p>
+                      {[
+                        { label: '🥇 1° (+100 pts)', value: top1Id, setter: setTop1Id },
+                        { label: '🥈 2° (+70 pts)', value: top2Id, setter: setTop2Id },
+                        { label: '🥉 3° (+50 pts)', value: top3Id, setter: setTop3Id },
+                      ].map((slot) => (
+                        <div key={slot.label} className="flex items-center gap-2">
+                          <span className="w-28 shrink-0 text-xs font-bold text-tinta">
+                            {slot.label}
+                          </span>
+                          <select
+                            value={slot.value}
+                            onChange={(e) => slot.setter(e.target.value)}
+                            className="w-full rounded-xl border border-cuero bg-white px-2.5 py-1.5 text-xs font-semibold text-tinta"
+                          >
+                            <option value="">Sin asignar</option>
+                            {votingRanking.map(({ player, votesCount }) => (
+                              <option key={player.id} value={player.id}>
+                                {player.avatar} {player.alias} ({votesCount} v.)
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ))}
+                    </div>
 
                     <button
                       type="button"
-                      disabled={busy || pendingWinnersCount > 0}
-                      onClick={
-                        gameState.phase === 'ROUND_MONTANA'
-                          ? handleAdvanceToSonoridad
-                          : handleAdvanceToVelocidad
+                      disabled={busy || !top1Id}
+                      onClick={() =>
+                        handleCloseVotingAndAdvance(
+                          gameState.phase as 'ROUND_MONTANA' | 'ROUND_SONORIDAD'
+                        )
                       }
                       className="btn-tactile w-full rounded-2xl bg-yerba px-4 py-3 text-sm font-extrabold text-white shadow-stamp hover:bg-yerba-hoja disabled:opacity-50"
                     >
                       {gameState.phase === 'ROUND_MONTANA'
-                        ? 'Avanzar Ganadores a Sonoridad'
-                        : 'Avanzar Ganadores a Batalla de Velocidad'}
+                        ? 'Cerrar Votación, Sumar Puntos y Pasar a Sonoridad'
+                        : 'Cerrar Votación, Sumar Puntos y Pasar a Velocidad'}
                     </button>
                   </div>
                 )}
@@ -861,242 +901,148 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                       </div>
                     </div>
 
-                    {currentRoundMatches.map((m) => {
-                      const p1 = m.player1_id ? playerMap.get(m.player1_id) : undefined;
-                      const p2 = m.player2_id ? playerMap.get(m.player2_id) : undefined;
-                      if (m.is_bye && p1) {
+                    <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+                      {speedEntries.map((entry) => {
+                        const player = entry.player1_id
+                          ? playerMap.get(entry.player1_id)
+                          : undefined;
+                        if (!player) return null;
+                        const effectiveMs = getEffectiveSpeedTimeMs(
+                          entry.player1_time_ms,
+                          entry.player1_penalty_ms
+                        );
                         return (
                           <div
-                            key={m.id}
-                            className="rounded-xl border border-bombilla/50 bg-bombilla-claro/60 px-3 py-2 text-xs font-bold text-calabaza"
+                            key={entry.id}
+                            className="rounded-2xl border border-cuero bg-pergamino/50 p-2.5 space-y-2"
                           >
-                            Duelo #{m.match_order}: {p1.avatar} {p1.alias} — Bye
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="font-extrabold text-tinta">
+                                #{entry.match_order} {player.avatar}{' '}
+                                {player.alias}
+                              </span>
+                              <span className="font-mono font-extrabold text-yerba">
+                                {formatSeconds(effectiveMs)}
+                                {entry.player1_penalty_ms > 0 ? ' (+5s)' : ''}
+                              </span>
+                            </div>
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                disabled={
+                                  busy || gameState.timer_status === 'RUNNING'
+                                }
+                                onClick={() =>
+                                  handleStartSpeedCountdown(entry.id, player.id)
+                                }
+                                className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-yerba px-2 py-1.5 text-[11px] font-bold text-white hover:bg-yerba-hoja disabled:opacity-50"
+                              >
+                                <Play className="h-3 w-3" />
+                                Cuenta Regresiva
+                              </button>
+
+                              {entry.player1_time_ms !== null && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleToggleSpeedPenalty(entry)}
+                                  className={`flex items-center justify-center gap-1 rounded-xl border px-2.5 py-1.5 text-[10px] font-bold ${
+                                    entry.player1_penalty_ms > 0
+                                      ? 'border-red-300 bg-red-50 text-red-700'
+                                      : 'border-cuero bg-white text-calabaza hover:border-bombilla'
+                                  }`}
+                                >
+                                  <AlertTriangle className="h-2.5 w-2.5" />
+                                  {entry.player1_penalty_ms > 0
+                                    ? 'Quitar +5s'
+                                    : '+5s'}
+                                </button>
+                              )}
+                            </div>
                           </div>
                         );
-                      }
-                      const t1 = getEffectiveSpeedTimeMs(
-                        m.player1_time_ms,
-                        m.player1_penalty_ms
-                      );
-                      const t2 = getEffectiveSpeedTimeMs(
-                        m.player2_time_ms,
-                        m.player2_penalty_ms
-                      );
-                      return (
-                        <div
-                          key={m.id}
-                          className="rounded-2xl border border-cuero bg-pergamino/50 p-3 space-y-2"
-                        >
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-extrabold text-tinta">
-                              Duelo #{m.match_order}: {p1?.alias} (
-                              {formatSeconds(t1)}) vs {p2?.alias} (
-                              {formatSeconds(t2)})
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => handleSpotlightMatch(m.id)}
-                              className={`rounded-lg px-2 py-1 text-[10px] font-extrabold ${
-                                gameState.active_match_id === m.id
-                                  ? 'bg-yerba text-white'
-                                  : 'border border-cuero bg-white text-calabaza'
-                              }`}
-                            >
-                              {gameState.active_match_id === m.id
-                                ? 'En Mesa'
-                                : 'Enfocar'}
-                            </button>
-                          </div>
-                          <div className="grid grid-cols-2 gap-2">
-                            {[
-                              { cand: p1, slot: 1 as const, baseMs: m.player1_time_ms, penaltyMs: m.player1_penalty_ms },
-                              { cand: p2, slot: 2 as const, baseMs: m.player2_time_ms, penaltyMs: m.player2_penalty_ms },
-                            ].map(({ cand, slot, baseMs, penaltyMs }) => {
-                              if (!cand) return null;
-                              const isWinner = m.winner_id === cand.id;
-                              return (
-                                <div key={cand.id} className="space-y-1.5">
-                                  <button
-                                    type="button"
-                                    disabled={
-                                      busy ||
-                                      gameState.timer_status === 'RUNNING'
-                                    }
-                                    onClick={() =>
-                                      handleStartSpeedCountdown(m.id, cand.id)
-                                    }
-                                    className="flex w-full items-center justify-center gap-1 rounded-xl bg-yerba px-2 py-1.5 text-[11px] font-bold text-white hover:bg-yerba-hoja disabled:opacity-50"
-                                  >
-                                    <Play className="h-3 w-3" />
-                                    Cuenta Regresiva
-                                  </button>
-
-                                  {baseMs !== null && (
-                                    <button
-                                      type="button"
-                                      disabled={busy}
-                                      onClick={() =>
-                                        handleToggleSpeedPenalty(m, slot)
-                                      }
-                                      className={`flex w-full items-center justify-center gap-1 rounded-xl border px-2 py-1 text-[10px] font-bold ${
-                                        penaltyMs > 0
-                                          ? 'border-red-300 bg-red-50 text-red-700'
-                                          : 'border-cuero bg-white text-calabaza hover:border-bombilla'
-                                      }`}
-                                    >
-                                      <AlertTriangle className="h-2.5 w-2.5" />
-                                      {penaltyMs > 0
-                                        ? 'Quitar +5s'
-                                        : '+5s Penalización'}
-                                    </button>
-                                  )}
-
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => handleSetWinner(m.id, cand.id)}
-                                    className={`w-full rounded-xl px-2 py-1.5 text-xs font-bold ${
-                                      isWinner
-                                        ? 'bg-bombilla text-white'
-                                        : 'border border-cuero bg-white text-tinta'
-                                    }`}
-                                  >
-                                    {isWinner ? '👑 ' : 'Gana '}
-                                    {cand.alias}
-                                  </button>
-                                </div>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })}
-
-                    {/* Opción Comodín / Repesca si quedan impares */}
-                    {velocidadWinners.length > 0 &&
-                      velocidadWinners.length % 2 === 1 &&
-                      eliminatedForRepesca.length > 0 && (
-                        <div className="rounded-2xl border border-bombilla bg-bombilla-claro/70 p-3 space-y-2">
-                          <p className="text-xs font-extrabold text-calabaza">
-                            Quedaron {velocidadWinners.length} clasificados (impar). Podés sumar un comodín/repesca o dejar que se arme un trío:
-                          </p>
-                          <select
-                            value={repescaPlayerId}
-                            onChange={(e) => setRepescaPlayerId(e.target.value)}
-                            className="w-full rounded-xl border border-cuero bg-white px-3 py-2 text-xs font-semibold text-tinta"
-                          >
-                            <option value="">
-                              Armar Trío automáticamente (sin comodín)
-                            </option>
-                            {eliminatedForRepesca.map((ep) => (
-                              <option key={ep.id} value={ep.id}>
-                                Comodín: {ep.avatar} {ep.alias} ({ep.quiz_score}/11)
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-
-                    {pendingWinnersCount > 0 && (
-                      <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
-                        Falta confirmar el ganador en {pendingWinnersCount}{' '}
-                        {pendingWinnersCount === 1 ? 'duelo' : 'duelos'} antes de avanzar.
-                      </div>
-                    )}
+                      })}
+                    </div>
 
                     <button
                       type="button"
-                      disabled={busy || pendingWinnersCount > 0}
-                      onClick={handleAdvanceToSensorial}
+                      disabled={busy || speedEntries.length === 0}
+                      onClick={handleCloseVelocidadAndAdvance}
                       className="btn-tactile w-full rounded-2xl bg-yerba px-4 py-3 text-sm font-extrabold text-white shadow-stamp hover:bg-yerba-hoja disabled:opacity-50"
                     >
-                      Armar Duplas al Azar y Pasar a Sensorial
+                      Cerrar Velocidad y Sumar Puntos
                     </button>
                   </div>
                 )}
 
                 {gameState.phase === 'ROUND_SENSORIAL' && (
                   <div className="space-y-3">
-                    {currentRoundMatches.map((dupla) => {
-                      const members = getMatchParticipantIds(dupla)
-                        .map((id) => playerMap.get(id))
-                        .filter((p): p is Player => Boolean(p));
-                      const voteCount = sensorialPollMatch
-                        ? votes.filter(
-                            (v) =>
-                              v.match_id === sensorialPollMatch.id &&
-                              v.voted_for_id === dupla.id
-                          ).length
-                        : 0;
-                      const isWinner = Boolean(dupla.winner_id);
-
-                      return (
-                        <div
-                          key={dupla.id}
-                          className="rounded-2xl border border-cuero bg-pergamino/50 p-3 space-y-2"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-extrabold text-tinta">
-                              Dupla #{dupla.match_order} ({voteCount} votos):{' '}
+                    <div className="rounded-2xl border border-cuero bg-pergamino/50 p-3 space-y-1.5 text-xs">
+                      <p className="font-extrabold text-tinta">
+                        Votos por Dupla:
+                      </p>
+                      {sensorialDuplasSorted.map(({ dupla, votesCount }) => {
+                        const members = getMatchParticipantIds(dupla)
+                          .map((id) => playerMap.get(id))
+                          .filter((p): p is Player => Boolean(p));
+                        return (
+                          <div
+                            key={dupla.id}
+                            className="flex items-center justify-between rounded-lg bg-white px-2.5 py-1 border border-cuero/60"
+                          >
+                            <span className="font-bold text-tinta">
+                              Dupla #{dupla.match_order}:{' '}
                               {members.map((m) => m.alias).join(' & ')}
                             </span>
-                            <button
-                              type="button"
-                              onClick={() => handleSpotlightMatch(dupla.id)}
-                              className={`rounded-lg px-2 py-1 text-[10px] font-extrabold ${
-                                gameState.active_match_id === dupla.id
-                                  ? 'bg-yerba text-white'
-                                  : 'border border-cuero bg-white text-calabaza'
-                              }`}
-                            >
-                              {gameState.active_match_id === dupla.id
-                                ? 'En Mesa'
-                                : 'Enfocar'}
-                            </button>
+                            <span className="font-extrabold text-yerba">
+                              {votesCount} {votesCount === 1 ? 'voto' : 'votos'}
+                            </span>
                           </div>
+                        );
+                      })}
+                    </div>
 
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() =>
-                              runAction(
-                                isWinner
-                                  ? 'Dupla desmarcada.'
-                                  : `Dupla #${dupla.match_order} clasificada a la Final.`,
-                                async () => {
-                                  await supabase
-                                    .from('matches')
-                                    .update({
-                                      winner_id: isWinner
-                                        ? null
-                                        : dupla.player1_id,
-                                      status: isWinner ? 'PENDING' : 'COMPLETED',
-                                    })
-                                    .eq('id', dupla.id);
-                                }
-                              )
-                            }
-                            className={`w-full rounded-xl px-3 py-2 text-xs font-bold ${
-                              isWinner
-                                ? 'bg-bombilla text-white'
-                                : 'border border-cuero bg-white text-tinta hover:border-bombilla'
-                            }`}
+                    <div className="rounded-2xl border border-bombilla/60 bg-bombilla-claro/40 p-3 space-y-2">
+                      <p className="text-xs font-extrabold text-calabaza">
+                        Confirmar duplas ganadoras (resto +25 pts):
+                      </p>
+                      {[
+                        { label: '🥇 Dupla 1° (+100 c/u)', value: dupla1Id, setter: setDupla1Id },
+                        { label: '🥈 Dupla 2° (+50 c/u)', value: dupla2Id, setter: setDupla2Id },
+                      ].map((slot) => (
+                        <div key={slot.label} className="flex items-center gap-2">
+                          <span className="w-32 shrink-0 text-xs font-bold text-tinta">
+                            {slot.label}
+                          </span>
+                          <select
+                            value={slot.value}
+                            onChange={(e) => slot.setter(e.target.value)}
+                            className="w-full rounded-xl border border-cuero bg-white px-2.5 py-1.5 text-xs font-semibold text-tinta"
                           >
-                            {isWinner
-                              ? '👑 Pasa a la Gran Final (tocar para quitar)'
-                              : 'Elegir Dupla Ganadora para la Final'}
-                          </button>
+                            <option value="">Sin asignar</option>
+                            {sensorialDuplasSorted.map(({ dupla, votesCount }) => {
+                              const names = getMatchParticipantIds(dupla)
+                                .map((id) => playerMap.get(id)?.alias)
+                                .filter(Boolean)
+                                .join(' & ');
+                              return (
+                                <option key={dupla.id} value={dupla.id}>
+                                  Dupla #{dupla.match_order}: {names} ({votesCount} v.)
+                                </option>
+                              );
+                            })}
+                          </select>
                         </div>
-                      );
-                    })}
+                      ))}
+                    </div>
 
                     <button
                       type="button"
-                      disabled={busy}
-                      onClick={handleAdvanceToFinal}
+                      disabled={busy || !dupla1Id}
+                      onClick={handleCloseSensorialAndAdvance}
                       className="btn-tactile w-full rounded-2xl bg-yerba px-4 py-3 text-sm font-extrabold text-white shadow-stamp hover:bg-yerba-hoja disabled:opacity-50"
                     >
-                      Pasar a Gran Final (Mate Invertido)
+                      Sumar Puntos y Pasar a la Gran Final
                     </button>
                   </div>
                 )}
@@ -1104,7 +1050,9 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                 {gameState.phase === 'ROUND_FINAL' && (
                   <div className="space-y-3">
                     {(() => {
-                      const finalMatch = currentRoundMatches[0];
+                      const finalMatch = matches.find(
+                        (m) => m.round === 'ROUND_FINAL' && !m.is_poll
+                      );
                       if (!finalMatch) return null;
                       const finalists = getMatchParticipantIds(finalMatch)
                         .map((id) => playerMap.get(id))
@@ -1135,7 +1083,7 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                                   Coronar a {f.avatar} {f.alias}
                                 </span>
                                 <span className="rounded-full bg-white px-2.5 py-0.5 text-xs text-calabaza">
-                                  {fVotes} votos
+                                  {fVotes} votos • {f.points ?? 0} pts
                                 </span>
                               </button>
                             );
@@ -1159,9 +1107,9 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                       className="w-full rounded-xl border border-cuero bg-pergamino px-3 py-2 text-xs font-bold text-tinta"
                     >
                       <option value="">Elegir campeón...</option>
-                      {rankedPlayers.map((p) => (
+                      {leaguePlayers.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.avatar} {p.alias}
+                          {p.avatar} {p.alias} ({p.points ?? 0} pts)
                         </option>
                       ))}
                     </select>
@@ -1214,15 +1162,15 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                   </div>
 
                   <div className="mt-2 max-h-40 space-y-1.5 overflow-y-auto pr-1">
-                    {players.map((p) => (
+                    {leaguePlayers.map((p) => (
                       <div
                         key={p.id}
                         className="flex items-center justify-between rounded-xl border border-cuero/80 bg-pergamino/40 px-2.5 py-1.5 text-xs"
                       >
                         <span className="truncate font-bold text-tinta">
                           {p.avatar} {p.alias}{' '}
-                          <span className="font-normal text-calabaza">
-                            ({p.quiz_score}/11)
+                          <span className="font-semibold text-yerba">
+                            ({p.points ?? 0} pts)
                           </span>
                         </span>
                         <button
@@ -1250,8 +1198,8 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                     <div className="rounded-2xl border border-red-200 bg-red-50 p-3 space-y-2">
                       <p className="text-xs font-bold text-red-800">
                         {confirmResetMode === 'wipe_all'
-                          ? '¿Seguro? Se borrarán todos los jugadores, cruces y votos.'
-                          : '¿Seguro? Se reinician puntajes, cruces y votos, pero quedan los jugadores.'}
+                          ? '¿Seguro? Se borrarán todos los jugadores, rondas y votos.'
+                          : '¿Seguro? Se reinician puntos, trivia, rondas y votos, pero quedan los jugadores.'}
                       </p>
                       <div className="flex gap-2">
                         <button

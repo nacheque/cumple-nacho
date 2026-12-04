@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Loader2, RefreshCw } from 'lucide-react';
+import { Loader2, RefreshCw, X } from 'lucide-react';
 import { AdminDrawer } from './components/AdminDrawer';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
@@ -42,6 +42,7 @@ export const App: React.FC = () => {
     getSavedPlayerId()
   );
   const [isAdminOpen, setIsAdminOpen] = useState(false);
+  const [isStandingsOpen, setIsStandingsOpen] = useState(false);
   const [isAdminUnlocked, setIsAdminUnlocked] = useState<boolean>(() => {
     try {
       return sessionStorage.getItem(ADMIN_UNLOCKED_KEY) === 'true';
@@ -204,6 +205,7 @@ export const App: React.FC = () => {
         currentPlayer={currentPlayer}
         isAdminUnlocked={isAdminUnlocked}
         onOpenAdmin={() => setIsAdminOpen(true)}
+        onOpenStandings={() => setIsStandingsOpen(true)}
         connectionState={connectionState}
       />
 
@@ -228,6 +230,26 @@ export const App: React.FC = () => {
         votes={votes}
         onRefresh={refreshAll}
       />
+
+      {isStandingsOpen && currentPlayer && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-sm sm:items-center p-0 sm:p-4">
+          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-t-3xl sm:rounded-3xl border-2 border-cuero bg-pergamino p-4 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-calabaza">
+                Tabla de Posiciones en Vivo
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsStandingsOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-xl border border-cuero bg-white text-tinta hover:bg-cuero/20"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <RankingView players={players} currentPlayer={currentPlayer} />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

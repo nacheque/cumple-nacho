@@ -1,6 +1,9 @@
 import React, { useMemo } from 'react';
 import { Crown, Medal, Timer, Trophy } from 'lucide-react';
-import { formatSeconds, sortPlayersByRanking } from '../../lib/tournamentUtils';
+import {
+  formatSeconds,
+  sortPlayersByLeaguePoints,
+} from '../../lib/tournamentUtils';
 import { Player } from '../../types/tournament';
 
 interface RankingViewProps {
@@ -12,7 +15,7 @@ export const RankingView: React.FC<RankingViewProps> = ({
   players,
   currentPlayer,
 }) => {
-  const ranked = useMemo(() => sortPlayersByRanking(players), [players]);
+  const ranked = useMemo(() => sortPlayersByLeaguePoints(players), [players]);
   const topThree = ranked.slice(0, 3);
 
   return (
@@ -20,13 +23,13 @@ export const RankingView: React.FC<RankingViewProps> = ({
       <div className="rounded-3xl border-2 border-cuero bg-white p-5 text-center shadow-card">
         <span className="criollo-stamp inline-flex items-center gap-1 rounded-full bg-bombilla-claro px-3 py-0.5 text-[11px] font-bold uppercase tracking-wider text-calabaza">
           <Trophy className="h-3 w-3 text-bombilla" />
-          Resultados Oficiales
+          Liga Matera en Vivo
         </span>
         <h2 className="mt-2 font-display text-2xl font-bold text-tinta">
-          Ranking de la Trivia Matera
+          Tabla de Posiciones de la Liga
         </h2>
         <p className="mt-1 text-xs text-calabaza">
-          Ordenado por mayor puntaje y menor tiempo en caso de empate. Con esto se arman los cruces (1° vs Último).
+          Ordenada por puntos acumulados. En caso de empate define la Trivia (puntaje y tiempo). Los 2 mejores puntajes clasifican a la Gran Final.
         </p>
 
         {/* Podio Top 3 */}
@@ -41,11 +44,11 @@ export const RankingView: React.FC<RankingViewProps> = ({
                   <p className="mt-0.5 truncate text-xs font-bold text-tinta">
                     {topThree[1].alias}
                   </p>
-                  <p className="text-[11px] font-bold text-yerba">
-                    {topThree[1].quiz_score}/11
+                  <p className="text-xs font-extrabold text-yerba">
+                    {topThree[1].points ?? 0} pts
                   </p>
                   <p className="font-mono text-[10px] text-calabaza">
-                    {formatSeconds(topThree[1].quiz_time_ms)}
+                    {topThree[1].quiz_score}/11 • {formatSeconds(topThree[1].quiz_time_ms)}
                   </p>
                 </>
               ) : (
@@ -61,11 +64,11 @@ export const RankingView: React.FC<RankingViewProps> = ({
               <p className="mt-0.5 truncate text-sm font-extrabold text-tinta">
                 {topThree[0].alias}
               </p>
-              <p className="text-xs font-extrabold text-yerba">
-                {topThree[0].quiz_score}/11
+              <p className="text-sm font-extrabold text-yerba">
+                {topThree[0].points ?? 0} pts
               </p>
-              <p className="font-mono text-[11px] text-calabaza">
-                {formatSeconds(topThree[0].quiz_time_ms)}
+              <p className="font-mono text-[10px] text-calabaza">
+                {topThree[0].quiz_score}/11 • {formatSeconds(topThree[0].quiz_time_ms)}
               </p>
             </div>
 
@@ -78,11 +81,11 @@ export const RankingView: React.FC<RankingViewProps> = ({
                   <p className="mt-0.5 truncate text-xs font-bold text-tinta">
                     {topThree[2].alias}
                   </p>
-                  <p className="text-[11px] font-bold text-yerba">
-                    {topThree[2].quiz_score}/11
+                  <p className="text-xs font-extrabold text-yerba">
+                    {topThree[2].points ?? 0} pts
                   </p>
                   <p className="font-mono text-[10px] text-calabaza">
-                    {formatSeconds(topThree[2].quiz_time_ms)}
+                    {topThree[2].quiz_score}/11 • {formatSeconds(topThree[2].quiz_time_ms)}
                   </p>
                 </>
               ) : (
@@ -108,7 +111,7 @@ export const RankingView: React.FC<RankingViewProps> = ({
         <div className="space-y-2">
           {ranked.map((player, index) => {
             const isMe = player.id === currentPlayer.id;
-            const finished = Boolean(player.quiz_finished_at);
+            const isFinalistSpot = index < 2;
             return (
               <div
                 key={player.id}
@@ -123,9 +126,11 @@ export const RankingView: React.FC<RankingViewProps> = ({
                     className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-extrabold ${
                       index === 0
                         ? 'bg-bombilla text-white'
-                        : index <= 2
-                          ? 'bg-calabaza text-white'
-                          : 'bg-cuero/60 text-tinta'
+                        : isFinalistSpot
+                          ? 'bg-yerba text-white'
+                          : index === 2
+                            ? 'bg-calabaza text-white'
+                            : 'bg-cuero/60 text-tinta'
                     }`}
                   >
                     {index + 1}
@@ -140,21 +145,20 @@ export const RankingView: React.FC<RankingViewProps> = ({
                         </span>
                       )}
                     </p>
-                    {!finished && (
-                      <p className="text-[10px] font-semibold text-calabaza/70">
-                        Sin terminar la trivia
-                      </p>
-                    )}
+                    <p className="flex items-center gap-1 text-[10px] font-semibold text-calabaza/80">
+                      <span>Trivia {player.quiz_score}/11</span>
+                      <span>•</span>
+                      <span className="inline-flex items-center gap-0.5 font-mono">
+                        <Timer className="h-2.5 w-2.5 opacity-60" />
+                        {formatSeconds(player.quiz_time_ms)}
+                      </span>
+                    </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="rounded-full border border-yerba/20 bg-white px-2.5 py-0.5 text-xs font-extrabold text-yerba">
-                    {player.quiz_score}/11
-                  </span>
-                  <span className="flex items-center gap-1 font-mono text-xs font-semibold text-calabaza min-w-[54px] justify-end">
-                    <Timer className="h-3 w-3 opacity-60" />
-                    {formatSeconds(player.quiz_time_ms)}
+                <div className="shrink-0">
+                  <span className="rounded-full border border-yerba/25 bg-white px-3 py-1 text-xs font-extrabold text-yerba">
+                    {player.points ?? 0} pts
                   </span>
                 </div>
               </div>

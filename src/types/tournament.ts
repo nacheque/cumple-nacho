@@ -28,6 +28,7 @@ export interface Player {
   quiz_finished_at: string | null;
   quiz_time_ms: number | null;
   quiz_score: number;
+  points: number;
   is_eliminated: boolean;
   created_at: string;
 }

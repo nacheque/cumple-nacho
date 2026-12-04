@@ -95,7 +95,7 @@ export const SensorialView: React.FC<SensorialViewProps> = ({
           A Ciegas y de Palabra
         </h2>
         <p className="mt-1 text-sm text-calabaza">
-          Duplas armadas al azar. <strong>El Armador</strong> arma el mate con los ojos vendados y <strong>El Guía</strong> lo orienta sin tocar nada. ¡Votá qué dupla logró el mejor desempeño!
+          Duplas armadas al azar con todos los jugadores. <strong>El Armador</strong> arma el mate con los ojos vendados y <strong>El Guía</strong> lo orienta sin tocar nada. ¡Votá qué dupla logró el mejor desempeño! (1° +100, 2° +50, resto +25 pts c/u).
         </p>
 
         <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
@@ -175,7 +175,7 @@ export const SensorialView: React.FC<SensorialViewProps> = ({
 
                     {isWinner && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-yerba-suave px-2 py-0.5 text-[10px] font-extrabold text-yerba">
-                        <Crown className="h-3 w-3 text-bombilla" /> Pasa a la Final
+                        <Crown className="h-3 w-3 text-bombilla" /> 1° Dupla (+100 pts)
                       </span>
                     )}
                   </div>

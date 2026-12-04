@@ -1,5 +1,5 @@
 import React from 'react';
-import { Lock, Music, ShieldCheck, Wifi } from 'lucide-react';
+import { Lock, Music, ShieldCheck, Trophy, Wifi } from 'lucide-react';
 import { YOUTUBE_PLAYLIST_URL } from '../data/quizQuestions';
 import { ConnectionState } from '../hooks/useTournamentRealtime';
 import { Player } from '../types/tournament';
@@ -8,6 +8,7 @@ interface HeaderProps {
   currentPlayer: Player | null;
   isAdminUnlocked: boolean;
   onOpenAdmin: () => void;
+  onOpenStandings: () => void;
   connectionState: ConnectionState;
 }
 
@@ -15,6 +16,7 @@ export const Header: React.FC<HeaderProps> = ({
   currentPlayer,
   isAdminUnlocked,
   onOpenAdmin,
+  onOpenStandings,
   connectionState,
 }) => {
   return (
@@ -67,6 +69,19 @@ export const Header: React.FC<HeaderProps> = ({
               <span className="text-sm leading-none">{currentPlayer.avatar}</span>
               <span className="truncate">{currentPlayer.alias}</span>
             </div>
+          )}
+
+          {currentPlayer && (
+            <button
+              type="button"
+              onClick={onOpenStandings}
+              title="Ver Tabla de Posiciones de la Liga"
+              aria-label="Ver Tabla de Posiciones"
+              className="flex h-8 items-center gap-1 rounded-lg border border-cuero bg-white px-2 text-xs font-bold text-yerba transition hover:border-bombilla hover:bg-bombilla-claro"
+            >
+              <Trophy className="h-3.5 w-3.5 text-bombilla" />
+              <span className="hidden sm:inline">Tabla</span>
+            </button>
           )}
 
           <a

@@ -148,6 +148,7 @@ export const QuizView: React.FC<QuizViewProps> = ({
         quiz_finished_at: finishedAt.toISOString(),
         quiz_time_ms: totalTimeMs,
         quiz_score: score,
+        points: (currentPlayer.points || 0) + score * 10,
       })
       .eq('id', currentPlayer.id);
 
