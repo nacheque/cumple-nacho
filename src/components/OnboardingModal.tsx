@@ -20,6 +20,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+
     const cleaned = alias.trim();
 
     if (cleaned.length < 2) {
@@ -64,6 +66,8 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
 
       if (data) {
         onJoined(data as Player);
+      } else {
+        setError('No recibimos confirmación del registro. Reintentá.');
       }
     } catch (err) {
       setError(

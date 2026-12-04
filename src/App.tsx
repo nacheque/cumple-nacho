@@ -33,6 +33,7 @@ export const App: React.FC = () => {
     error,
     connectionState,
     refreshAll,
+    upsertPlayer,
   } = useTournamentRealtime();
 
   const [playerId, setPlayerId] = useState<string | null>(() =>
@@ -54,9 +55,20 @@ export const App: React.FC = () => {
     }
   }, [loading, error, playerId, currentPlayer]);
 
+  // Si el jugador ya tiene sesión válida y está en /login (u otra ruta), navegar a "/"
+  useEffect(() => {
+    if (currentPlayer && window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/');
+    }
+  }, [currentPlayer]);
+
   const handleJoined = (player: Player) => {
     savePlayerSession(player.id, player.alias);
+    upsertPlayer(player);
     setPlayerId(player.id);
+    if (window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/');
+    }
   };
 
   const renderPhaseContent = () => {

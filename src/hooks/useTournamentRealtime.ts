@@ -183,6 +183,14 @@ export function useTournamentRealtime() {
     };
   }, [fetchAll]);
 
+  const upsertPlayer = useCallback((player: Player) => {
+    setPlayers((prev) =>
+      prev.some((p) => p.id === player.id)
+        ? prev.map((p) => (p.id === player.id ? player : p))
+        : [...prev, player]
+    );
+  }, []);
+
   return {
     gameState,
     players,
@@ -192,5 +200,6 @@ export function useTournamentRealtime() {
     error,
     connectionState,
     refreshAll: fetchAll,
+    upsertPlayer,
   };
 }
