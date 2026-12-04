@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <rect width="128" height="128" rx="28" fill="#2D5A27"/>
+  <circle cx="64" cy="64" r="52" fill="#F7F3EB" stroke="#C8963E" stroke-width="4"/>
+  <!-- Bombilla -->
+  <path d="M84 22 L68 58" stroke="#C8963E" stroke-width="7" stroke-linecap="round"/>
+  <circle cx="86" cy="21" r="4.5" fill="#C8963E"/>
+  <!-- Yerba -->
+  <path d="M38 56 Q64 42 90 56 Z" fill="#4A7C44"/>
+  <!-- Virola -->
+  <rect x="34" y="54" width="60" height="9" rx="4.5" fill="#C8963E"/>
+  <!-- Calabaza -->
+  <path d="M36 63 C32 88 45 104 64 104 C83 104 96 88 92 63 Z" fill="#7C4D2B"/>
+  <path d="M46 68 C44 82 50 93 60 96" stroke="#D6C7B2" stroke-width="3" stroke-linecap="round" fill="none" opacity="0.45"/>
+</svg>

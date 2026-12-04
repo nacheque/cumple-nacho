@@ -1,0 +1,40 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    background-color: #F7F3EB;
+    color: #231A12;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Fraunces', Georgia, serif;
+  }
+}
+
+/* Estampilla / Escudo criollo subtle dashed border */
+.criollo-stamp {
+  background-image: radial-gradient(circle at 0 0, transparent 0, transparent 0);
+  border: 2px dashed #C8963E;
+}
+
+/* Tactile button feel for mobile */
+.btn-tactile {
+  transition: transform 120ms ease, box-shadow 120ms ease, background-color 150ms ease;
+}
+.btn-tactile:active:not(:disabled) {
+  transform: translateY(2px);
+}
+
+/* Hide scrollbars on horizontal phase stepper */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
