@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
-import { Sparkles, UserPlus } from 'lucide-react';
+import { QrCode, Sparkles, UserPlus } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { MATERO_AVATARS } from '../data/quizQuestions';
 import { supabase } from '../lib/supabase';
 import { Player } from '../types/tournament';
+
+const OFFICIAL_TOURNAMENT_URL = 'https://cumple-nacho.vercel.app/';
 
 interface OnboardingModalProps {
   existingPlayers: Player[];
@@ -79,7 +82,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
   };
 
   return (
-    <div className="mx-auto max-w-md px-4 py-6 animate-pop-in">
+    <div className="mx-auto max-w-md space-y-5 px-4 py-6 animate-pop-in">
       <div className="overflow-hidden rounded-3xl border-2 border-cuero bg-white shadow-card">
         {/* Banner superior */}
         <div className="relative bg-yerba px-6 py-6 text-center text-white">
@@ -162,6 +165,41 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
             Tu sesión queda guardada en este celular por si refrescás la página.
           </p>
         </form>
+      </div>
+
+      {/* Tarjeta QR oficial visible antes de registrarse */}
+      <div className="rounded-3xl border-2 border-cuero bg-white p-5 text-center shadow-card">
+        <div className="mb-2 flex items-center justify-center gap-1.5">
+          <QrCode className="h-4 w-4 text-[#264E28]" />
+          <h3 className="font-display text-base font-bold text-tinta">
+            Sumá más cebadores
+          </h3>
+        </div>
+        <p className="mb-4 text-xs text-calabaza">
+          Escaneá este QR desde otro celu para entrar directo al torneo
+        </p>
+
+        <div className="mx-auto inline-flex items-center justify-center rounded-2xl border-2 border-[#264E28]/20 bg-white p-3.5 shadow-sm">
+          <div className="relative inline-flex items-center justify-center">
+            <QRCodeSVG
+              value={OFFICIAL_TOURNAMENT_URL}
+              size={196}
+              bgColor="#FFFFFF"
+              fgColor="#264E28"
+              level="H"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute left-1/2 top-1/2 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#264E28] bg-white shadow-sm"
+            >
+              <span className="text-xl leading-none">🧉</span>
+            </div>
+          </div>
+        </div>
+
+        <p className="mt-3 font-mono text-[11px] font-bold text-[#264E28]">
+          cumple-nacho.vercel.app
+        </p>
       </div>
     </div>
   );
