@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Check,
   Crown,
+  Gift,
   Lock,
   Play,
   RefreshCw,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { ADMIN_PIN, PHASE_STEPS } from '../data/quizQuestions';
 import { supabase } from '../lib/supabase';
+import { SorteoCamisetaModal } from './SorteoCamisetaModal';
 import {
   buildLeaguePollMatch,
   buildLeagueSpeedMatches,
@@ -62,6 +64,7 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
   >(null);
   const [adminCountdownNum, setAdminCountdownNum] = useState<number | null>(null);
   const [adminLiveMs, setAdminLiveMs] = useState<number>(0);
+  const [isRaffleOpen, setIsRaffleOpen] = useState(false);
 
   // Selecciones manuales/ajustables de Top 3 para Montaña/Sonoridad y Top 2 duplas para Sensorial
   const [top1Id, setTop1Id] = useState<string>('');
@@ -1197,6 +1200,30 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
                 )}
               </div>
 
+              {/* Sorteos y Regalos */}
+              <div className="rounded-3xl border-2 border-[#264E28] bg-[#F8F5EE] p-4 shadow-card space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h4 className="flex items-center gap-1.5 font-display text-sm font-bold text-[#231A12]">
+                    <Gift className="h-4 w-4 text-[#264E28]" />
+                    Sorteos y Regalos
+                  </h4>
+                  <span className="rounded-full bg-[#C89D3C]/25 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-[#231A12]">
+                    En vivo
+                  </span>
+                </div>
+                <p className="text-xs text-[#4A7C59]">
+                  Elegí participantes y girá la ruleta matera para regalar la camiseta del cumple.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setIsRaffleOpen(true)}
+                  className="btn-tactile flex w-full items-center justify-center gap-2 rounded-2xl bg-[#264E28] px-4 py-3 text-sm font-extrabold text-[#F8F5EE] shadow-stamp transition hover:bg-[#4A7C59]"
+                >
+                  <Gift className="h-4 w-4 text-[#C89D3C]" />
+                  <span>Sorteo de Camiseta</span>
+                </button>
+              </div>
+
               {/* Cambio manual de fase & Jugadores */}
               <div className="rounded-3xl border border-cuero bg-white p-4 space-y-4">
                 <div>
@@ -1325,6 +1352,12 @@ export const AdminDrawer: React.FC<AdminDrawerProps> = ({
           )}
         </div>
       </div>
+
+      <SorteoCamisetaModal
+        isOpen={isRaffleOpen}
+        onClose={() => setIsRaffleOpen(false)}
+        players={players}
+      />
     </div>
   );
 };
